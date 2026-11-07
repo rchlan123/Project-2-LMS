@@ -274,17 +274,50 @@ app.post('/api/assignments/:aid/submit', auth, upload.array('files', 5), wrap(as
   res.json({ ok: true });
 }));
 
-// ---------- file download ----------
-app.get('/api/files/:fid', auth, wrap(async (req, res) => {
+// ---------- file download + preview ----------
+// Only these types can be shown inline. The type is decided by the file extension, not by what the browser claimed on upload.
+const PREVIEW_TYPES = {
+  '.pdf': 'application/pdf',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.txt': 'text/plain; charset=utf-8'
+};
+
+// Loads a file and checks the user may see it. Returns null after sending an error.
+async function loadFile(req, res) {
   const [[f]] = await pool.query('SELECT * FROM attachments WHERE id = ?', [req.params.fid]);
-  if (!f) return res.status(404).json({ error: 'File not found.' });
+  if (!f) { res.status(404).json({ error: 'File not found.' }); return null; }
   const role = await getRole(f.space_id, req.user.id);
-  if (!role) return res.status(403).json({ error: 'You are not in this space.' });
+  if (!role) { res.status(403).json({ error: 'You are not in this space.' }); return null; }
   // Submitted work is only visible to the admin and the person who submitted it
   if (f.parent_type === 'submission' && role !== 'admin' && f.user_id !== req.user.id) {
-    return res.status(403).json({ error: 'You cannot open this file.' });
+    res.status(403).json({ error: 'You cannot open this file.' });
+    return null;
   }
+  return f;
+}
+
+app.get('/api/files/:fid', auth, wrap(async (req, res) => {
+  const f = await loadFile(req, res);
+  if (!f) return;
+  res.set('X-Content-Type-Options', 'nosniff');
   res.attachment(f.filename);
+  res.send(f.data);
+}));
+
+app.get('/api/files/:fid/preview', auth, wrap(async (req, res) => {
+  const f = await loadFile(req, res);
+  if (!f) return;
+  const type = PREVIEW_TYPES[path.extname(f.filename).toLowerCase()];
+  if (!type) return res.status(415).json({ error: 'This file type cannot be previewed.' });
+  res.set({
+    'Content-Type': type,
+    'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(f.filename)}`,
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cache-Control': 'private, max-age=3600'
+  });
   res.send(f.data);
 }));
 
