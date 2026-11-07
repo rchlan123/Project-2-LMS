@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Space</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header id="header"></header>
+  <main>
+    <div class="row">
+      <div>
+        <h1 id="title"></h1>
+        <p class="muted" id="desc"></p>
+      </div>
+      <div class="muted">Join code <span class="tag" id="code"></span></div>
+    </div>
+
+    <div class="tabs">
+      <button data-tab="announcements" class="active">Announcements</button>
+      <button data-tab="assignments">Assignments</button>
+      <button data-tab="members">Members</button>
+    </div>
+
+    <section id="announcements">
+      <div class="card">
+        <textarea id="annText" placeholder="Share an announcement with this space"></textarea>
+        <input type="file" id="annFiles" multiple>
+        <p class="error" id="annError"></p>
+        <button id="postAnn">Post announcement</button>
+      </div>
+      <div id="annList"></div>
+    </section>
+
+    <section id="assignments" class="hidden">
+      <div class="card hidden" id="assignForm">
+        <h2>New assignment</h2>
+        <input id="asTitle" placeholder="Title">
+        <textarea id="asInstr" placeholder="Instructions"></textarea>
+        <p class="muted">Attach files (optional, up to 5 files, 10 MB each)</p>
+        <input type="file" id="asFiles" multiple>
+        <input id="asDue" type="datetime-local">
+        <p class="error" id="asError"></p>
+        <button id="postAs">Post assignment</button>
+      </div>
+      <div id="asList"></div>
+    </section>
+
+    <section id="members" class="hidden">
+      <div class="card" id="memberList"></div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const id = new URLSearchParams(location.search).get('id');
+    let me, role;
+
+    document.querySelectorAll('.tabs button').forEach((b) => {
+      b.onclick = () => {
+        document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
+        ['announcements', 'assignments', 'members'].forEach((t) => $(t).classList.toggle('hidden', t !== b.dataset.tab));
+      };
+    });
+
+    async function loadAnnouncements() {
+      const list = await api(`/api/spaces/${id}/announcements`);
+      $('annList').innerHTML = list.length ? list.map((a) => `
+        <div class="card">
+          <div class="row">
+            <span><strong>${show(a.author)}</strong> <span class="muted">${fmt(a.created_at)}</span></span>
+            ${role === 'admin' || a.user_id === me.id ? `<button class="ghost small" onclick="delAnn(${a.id})">Delete</button>` : ''}
+          </div>
+          <p class="text">${show(a.content)}</p>${fileLinks(a.files)}
+        </div>`).join('') : '<p class="muted">No announcements yet. Post the first one.</p>';
+    }
+
+    async function loadAssignments() {
+      const list = await api(`/api/spaces/${id}/assignments`);
+      $('asList').innerHTML = list.length ? list.map((a) => `
+        <a class="card card-link" href="/assignment.html?id=${a.id}">
+          <div class="row">
+            <strong>${show(a.title)}</strong>
+            ${role === 'admin'
+              ? `<span class="tag plain">${a.submission_count} submitted</span>`
+              : `<span class="tag ${a.submitted ? 'plain' : ''}">${a.submitted ? 'Submitted' : 'To do'}</span>`}
+          </div>
+          <span class="muted">${a.due_date ? 'Due ' + fmt(a.due_date) : 'No due date'}</span>
+        </a>`).join('') : '<p class="muted">No assignments yet.</p>';
+    }
+
+    async function delAnn(aid) {
+      await api(`/api/spaces/${id}/announcements/${aid}`, 'DELETE');
+      loadAnnouncements();
+    }
+
+    $('postAnn').onclick = async () => {
+      try {
+        await upload(`/api/spaces/${id}/announcements`, { content: $('annText').value }, $('annFiles'));
+        $('annText').value = ''; $('annFiles').value = ''; $('annError').textContent = '';
+        loadAnnouncements();
+      } catch (err) { $('annError').textContent = err.message; }
+    };
+
+    $('postAs').onclick = async () => {
+      try {
+        const due = $('asDue').value ? new Date($('asDue').value).toISOString() : null;
+        await upload(`/api/spaces/${id}/assignments`, { title: $('asTitle').value, instructions: $('asInstr').value, due: due || '' }, $('asFiles'));
+        $('asFiles').value = ''; $('asTitle').value = ''; $('asInstr').value = ''; $('asDue').value = ''; $('asError').textContent = '';
+        loadAssignments();
+      } catch (err) { $('asError').textContent = err.message; }
+    };
+
+    async function load() {
+      me = await loadHeader();
+      try {
+        const data = await api('/api/spaces/' + id);
+        role = data.role;
+        document.title = data.space.name;
+        $('title').textContent = data.space.name;
+        $('desc').textContent = data.space.description;
+        $('code').textContent = data.space.code;
+        $('memberList').innerHTML = data.members.map((m) =>
+          `<div class="row"><span>${show(m.name)}</span>${m.id === data.space.owner_id ? '<span class="tag">Admin</span>' : ''}</div>`
+        ).join('<hr style="border:0;border-top:1px solid var(--line)">');
+        if (role === 'admin') $('assignForm').classList.remove('hidden');
+        loadAnnouncements();
+        loadAssignments();
+      } catch (err) { location.href = '/dashboard.html'; }
+    }
+    load();
+  </script>
+</body>
+</html>

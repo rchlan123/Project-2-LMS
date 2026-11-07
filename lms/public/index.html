@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="auth">
+    <span class="brand app-name"></span>
+    <div class="card">
+      <h2 id="heading">Log in</h2>
+      <input id="name" placeholder="Full name" class="hidden">
+      <input id="email" type="email" placeholder="Email">
+      <input id="password" type="password" placeholder="Password">
+      <p class="error" id="error"></p>
+      <button id="submit">Log in</button>
+      <p class="muted"><span id="switchText">No account yet?</span> <a href="#" id="switch">Sign up</a></p>
+    </div>
+  </div>
+  <script src="/app.js"></script>
+  <script>
+    let signup = false;
+
+    // Already logged in? Go straight to the dashboard.
+    api('/api/me').then(() => (location.href = '/dashboard.html')).catch(() => {});
+
+    function render() {
+      $('heading').textContent = signup ? 'Create an account' : 'Log in';
+      $('submit').textContent = signup ? 'Sign up' : 'Log in';
+      $('name').classList.toggle('hidden', !signup);
+      $('switchText').textContent = signup ? 'Already have an account?' : 'No account yet?';
+      $('switch').textContent = signup ? 'Log in' : 'Sign up';
+      $('error').textContent = '';
+    }
+
+    $('switch').onclick = (e) => { e.preventDefault(); signup = !signup; render(); };
+
+    $('submit').onclick = async () => {
+      try {
+        await api(signup ? '/api/signup' : '/api/login', 'POST', {
+          name: $('name').value, email: $('email').value, password: $('password').value
+        });
+        location.href = '/dashboard.html';
+      } catch (err) { $('error').textContent = err.message; }
+    };
+  </script>
+</body>
+</html>

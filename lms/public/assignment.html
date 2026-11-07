@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Assignment</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header id="header"></header>
+  <main>
+    <p><a href="#" id="back">Back to space</a></p>
+    <h1 id="title"></h1>
+    <p class="muted" id="due"></p>
+    <div class="card"><p class="text" id="instr"></p><div id="asFiles"></div></div>
+
+    <div id="memberView" class="card hidden">
+      <h2>Your submission</h2>
+      <p class="muted" id="status"></p>
+      <div id="myFiles"></div>
+      <textarea id="answer" placeholder="Type your answer or paste a link to your work"></textarea>
+      <p class="muted">Attach files (optional, up to 5 files, 10 MB each). New files replace the ones you submitted before.</p>
+      <input type="file" id="files" multiple>
+      <p class="error" id="error"></p>
+      <button id="submit">Submit</button>
+    </div>
+
+    <div id="adminView" class="hidden">
+      <h2>Submissions</h2>
+      <div id="subs"></div>
+      <p class="muted" id="missing"></p>
+    </div>
+  </main>
+  <script src="/app.js"></script>
+  <script>
+    const id = new URLSearchParams(location.search).get('id');
+    let dueDate = null;
+
+    async function load() {
+      await loadHeader();
+      try {
+        const data = await api('/api/assignments/' + id);
+        const a = data.assignment;
+        dueDate = a.due_date ? new Date(a.due_date) : null;
+        document.title = a.title;
+        $('back').href = '/space.html?id=' + a.space_id;
+        $('title').textContent = a.title;
+        $('due').textContent = dueDate ? 'Due ' + fmt(dueDate) : 'No due date';
+        $('instr').innerHTML = show(a.instructions || 'No instructions.');
+        $('asFiles').innerHTML = fileLinks(data.files);
+
+        if (data.role === 'admin') {
+          $('adminView').classList.remove('hidden');
+          $('subs').innerHTML = data.submissions.length ? data.submissions.map((s) => `
+            <div class="card">
+              <div class="row"><strong>${show(s.name)}</strong>
+                <span class="muted">${fmt(s.submitted_at)} ${dueDate && new Date(s.submitted_at) > dueDate ? '<span class="tag">Late</span>' : ''}</span></div>
+              <p class="text">${show(s.content)}</p>${fileLinks(s.files)}
+            </div>`).join('') : '<p class="muted">No submissions yet.</p>';
+          $('missing').textContent = data.missing.length ? 'Not submitted yet: ' + data.missing.map((m) => m.name).join(', ') : '';
+        } else {
+          $('memberView').classList.remove('hidden');
+          $('myFiles').innerHTML = data.mine ? fileLinks(data.mine.files) : '';
+          if (data.mine) {
+            $('answer').value = data.mine.content;
+            $('status').textContent = 'Submitted ' + fmt(data.mine.submitted_at) + '. You can edit and resubmit.';
+          } else {
+            $('status').textContent = 'Not submitted yet.';
+          }
+        }
+      } catch (err) { location.href = '/dashboard.html'; }
+    }
+
+    $('submit').onclick = async () => {
+      try {
+        await upload(`/api/assignments/${id}/submit`, { content: $('answer').value }, $('files'));
+        $('files').value = '';
+        $('error').textContent = '';
+        load();
+      } catch (err) { $('error').textContent = err.message; }
+    };
+
+    load();
+  </script>
+</body>
+</html>
