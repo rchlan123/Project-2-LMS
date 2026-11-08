@@ -224,7 +224,13 @@ function reactionWrap(data, endpoint) {
 }
 
 let reactionHoldTimer, reactionHoldFired;
-function openReactionPicker(wrap) { document.querySelectorAll('.reaction-wrap.open').forEach((w) => w !== wrap && w.classList.remove('open')); wrap.classList.add('open'); }
+let reactionHoverCloseTimer;
+function openReactionPicker(wrap) {
+  clearTimeout(reactionHoverCloseTimer);
+  wrap.classList.remove('picker-suppress');
+  document.querySelectorAll('.reaction-wrap.open').forEach((w) => w !== wrap && w.classList.remove('open'));
+  wrap.classList.add('open');
+}
 function closeReactionPickers() { document.querySelectorAll('.reaction-wrap.open').forEach((w) => w.classList.remove('open')); }
 
 async function applyReaction(wrap, type) {
@@ -234,7 +240,11 @@ async function applyReaction(wrap, type) {
     const next = current.myReaction === type ? await api(endpoint, 'DELETE') : await api(endpoint, 'POST', { type });
     renderReactionControls(wrap, next);
   } catch (err) { alert(err.message); }
+  if (document.activeElement && wrap.contains(document.activeElement)) document.activeElement.blur();
   closeReactionPickers();
+  wrap.classList.add('picker-suppress');
+  const trigger = wrap.querySelector('.reaction-trigger');
+  if (trigger) trigger.addEventListener('pointerleave', () => wrap.classList.remove('picker-suppress'), { once: true });
 }
 
 function closeReactionModal() {
@@ -293,6 +303,21 @@ document.addEventListener('pointerdown', (e) => {
   reactionHoldTimer = setTimeout(() => { reactionHoldFired = true; openReactionPicker(main.closest('.reaction-wrap')); }, 450);
 });
 ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => document.addEventListener(ev, () => clearTimeout(reactionHoldTimer)));
+
+document.addEventListener('pointerover', (e) => {
+  if (e.pointerType && e.pointerType !== 'mouse') return;
+  if (e.target.closest('.reaction-trigger')) clearTimeout(reactionHoverCloseTimer);
+});
+
+document.addEventListener('pointerout', (e) => {
+  if (e.pointerType && e.pointerType !== 'mouse') return;
+  const trigger = e.target.closest('.reaction-trigger');
+  if (!trigger || trigger.contains(e.relatedTarget)) return;
+  const wrap = trigger.closest('.reaction-wrap');
+  if (!wrap || !wrap.classList.contains('open')) return;
+  clearTimeout(reactionHoverCloseTimer);
+  reactionHoverCloseTimer = setTimeout(() => wrap.classList.remove('open'), 80);
+});
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { closePreview(); closeReactionModal(); closeReactionPickers(); }
