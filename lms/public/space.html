@@ -66,16 +66,47 @@
       };
     });
 
-    async function loadAnnouncements() {
-      const list = await api(`/api/spaces/${id}/announcements`);
-      $('annList').innerHTML = list.length ? list.map((a) => `
-        <div class="card">
+    function commentHtml(aid, c) {
+      const canDelete = role === 'admin' || c.user_id === me.id;
+      return `
+        <div class="comment" data-comment-id="${c.id}">
+          <div class="row">
+            <span><strong>${show(c.author)}</strong> <span class="muted">${fmt(c.created_at)}</span></span>
+            ${canDelete ? `<button class="ghost small" onclick="delComment(${aid}, ${c.id})">Delete</button>` : ''}
+          </div>
+          <p class="text">${show(c.content)}</p>
+          <div class="comment-actions">
+            ${reactionWrap(c, `/api/spaces/${id}/announcements/${aid}/comments/${c.id}/react`)}
+          </div>
+        </div>`;
+    }
+
+    function announcementHtml(a) {
+      const comments = a.comments || [];
+      return `
+        <div class="card" data-announcement-id="${a.id}">
           <div class="row">
             <span><strong>${show(a.author)}</strong> <span class="muted">${fmt(a.created_at)}</span></span>
             ${role === 'admin' || a.user_id === me.id ? `<button class="ghost small" onclick="delAnn(${a.id})">Delete</button>` : ''}
           </div>
           <p class="text">${show(a.content)}</p>${fileLinks(a.files)}
-        </div>`).join('') : '<p class="muted">No announcements yet. Post the first one.</p>';
+          <div class="post-actions">
+            ${reactionWrap(a, `/api/spaces/${id}/announcements/${a.id}/react`)}
+          </div>
+          <div class="comments">
+            <div class="comment-list" id="comments-${a.id}">${comments.length ? comments.map((c) => commentHtml(a.id, c)).join('') : '<p class="muted comment-empty">No comments yet.</p>'}</div>
+            <div class="comment-form">
+              <input id="comment-input-${a.id}" placeholder="Write a comment">
+              <button class="small" onclick="postComment(${a.id})">Post</button>
+            </div>
+            <p class="error" id="comment-error-${a.id}"></p>
+          </div>
+        </div>`;
+    }
+
+    async function loadAnnouncements() {
+      const list = await api(`/api/spaces/${id}/announcements`);
+      $('annList').innerHTML = list.length ? list.map(announcementHtml).join('') : '<p class="muted">No announcements yet. Post the first one.</p>';
     }
 
     async function loadAssignments() {
@@ -95,6 +126,35 @@
     async function delAnn(aid) {
       await api(`/api/spaces/${id}/announcements/${aid}`, 'DELETE');
       loadAnnouncements();
+    }
+
+
+
+    async function postComment(aid) {
+      const input = $('comment-input-' + aid);
+      const errEl = $('comment-error-' + aid);
+      const content = (input.value || '').trim();
+      if (!content) { errEl.textContent = 'Write a comment before posting.'; return; }
+      try {
+        const comment = await api(`/api/spaces/${id}/announcements/${aid}/comments`, 'POST', { content });
+        const list = $('comments-' + aid);
+        const empty = list.querySelector('.comment-empty');
+        if (empty) empty.remove();
+        list.insertAdjacentHTML('beforeend', commentHtml(aid, comment));
+        input.value = '';
+        errEl.textContent = '';
+      } catch (err) { errEl.textContent = err.message; }
+    }
+
+    async function delComment(aid, cid) {
+      try {
+        await api(`/api/spaces/${id}/announcements/${aid}/comments/${cid}`, 'DELETE');
+        const list = $('comments-' + aid);
+        const item = list.querySelector(`[data-comment-id="${cid}"]`);
+        if (item) item.remove();
+        if (!list.querySelector('.comment')) list.innerHTML = '<p class="muted comment-empty">No comments yet.</p>';
+        $('comment-error-' + aid).textContent = '';
+      } catch (err) { $('comment-error-' + aid).textContent = err.message; }
     }
 
     $('postAnn').onclick = async () => {

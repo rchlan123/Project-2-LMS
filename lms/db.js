@@ -15,6 +15,13 @@ const pool = mysql.createPool({
 // Store and read every date in UTC
 pool.pool.on('connection', (c) => c.query("SET time_zone = '+00:00'"));
 
+async function ensureColumn(table, column, definition) {
+  const [rows] = await pool.query(
+    'SELECT 1 FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?',
+    [table, column]);
+  if (!rows.length) await pool.query(`ALTER TABLE \`${table}\` ADD COLUMN ${definition}`);
+}
+
 const tables = [
   `CREATE TABLE IF NOT EXISTS users (
     id INT AUTO_INCREMENT PRIMARY KEY,
@@ -81,11 +88,43 @@ const tables = [
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX (parent_type, parent_id),
     FOREIGN KEY (space_id) REFERENCES spaces(id) ON DELETE CASCADE
+  )`,
+  `CREATE TABLE IF NOT EXISTS announcement_reactions (
+    announcement_id INT NOT NULL,
+    user_id INT NOT NULL,
+    reaction_type VARCHAR(20) NOT NULL DEFAULT 'like',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (announcement_id, user_id),
+    FOREIGN KEY (announcement_id) REFERENCES announcements(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE TABLE IF NOT EXISTS announcement_comments (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    announcement_id INT NOT NULL,
+    space_id INT NOT NULL,
+    user_id INT NOT NULL,
+    content TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX (announcement_id),
+    FOREIGN KEY (announcement_id) REFERENCES announcements(id) ON DELETE CASCADE,
+    FOREIGN KEY (space_id) REFERENCES spaces(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  )`,
+  `CREATE TABLE IF NOT EXISTS comment_reactions (
+    comment_id INT NOT NULL,
+    user_id INT NOT NULL,
+    reaction_type VARCHAR(20) NOT NULL DEFAULT 'like',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (comment_id, user_id),
+    FOREIGN KEY (comment_id) REFERENCES announcement_comments(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   )`
 ];
 
 async function initDb() {
   for (const sql of tables) await pool.query(sql);
+  await ensureColumn('announcement_reactions', 'reaction_type', "`reaction_type` VARCHAR(20) NOT NULL DEFAULT 'like'");
+  await pool.query("UPDATE announcement_reactions SET reaction_type = 'like' WHERE reaction_type IS NULL OR reaction_type = ''");
   console.log('Database ready.');
 }
 

@@ -10,6 +10,16 @@ const { pool, initDb } = require('./db');
 const app = express();
 const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 
+const REACTIONS = {
+  like: { label: 'Like', emoji: '👍' },
+  love: { label: 'Love', emoji: '❤️' },
+  haha: { label: 'Haha', emoji: '😂' },
+  wow: { label: 'Wow', emoji: '😮' },
+  sad: { label: 'Sad', emoji: '😢' },
+  celebrate: { label: 'Celebrate', emoji: '👏' }
+};
+const REACTION_TYPES = Object.keys(REACTIONS);
+
 // File uploads: kept in memory, then saved in the database (Render's free disk is not permanent)
 const MAX_MB = 10;
 const ALLOWED = ['.pptx', '.ppt', '.pdf', '.docx', '.doc', '.xlsx', '.xls', '.txt', '.png', '.jpg', '.jpeg', '.zip'];
@@ -98,6 +108,66 @@ async function getFiles(type, ids) {
   return byParent;
 }
 
+function emptyReactionSummary() {
+  const counts = {};
+  REACTION_TYPES.forEach((t) => (counts[t] = 0));
+  return { counts, total: 0, myReaction: null, top: [] };
+}
+
+async function getReactionSummaries(table, idCol, ids, userId) {
+  const byId = {};
+  ids.forEach((id) => (byId[id] = emptyReactionSummary()));
+  if (!ids.length) return byId;
+  const [rows] = await pool.query(
+    `SELECT ${idCol} AS parent_id, reaction_type, COUNT(*) AS c FROM ${table} WHERE ${idCol} IN (?) GROUP BY ${idCol}, reaction_type`,
+    [ids]);
+  rows.forEach((r) => {
+    const s = byId[r.parent_id];
+    if (!s || !REACTIONS[r.reaction_type]) return;
+    s.counts[r.reaction_type] = Number(r.c);
+    s.total += Number(r.c);
+  });
+  const [mine] = await pool.query(
+    `SELECT ${idCol} AS parent_id, reaction_type FROM ${table} WHERE ${idCol} IN (?) AND user_id = ?`,
+    [ids, userId]);
+  mine.forEach((r) => {
+    if (byId[r.parent_id] && REACTIONS[r.reaction_type]) byId[r.parent_id].myReaction = r.reaction_type;
+  });
+  Object.values(byId).forEach((s) => {
+    s.top = REACTION_TYPES.filter((t) => s.counts[t] > 0)
+      .sort((a, b) => s.counts[b] - s.counts[a] || REACTION_TYPES.indexOf(a) - REACTION_TYPES.indexOf(b))
+      .slice(0, 3);
+  });
+  return byId;
+}
+
+async function getReactionDetail(table, idCol, id, spaceId) {
+  const [rows] = await pool.query(
+    `SELECT r.user_id, u.name, r.reaction_type, r.created_at
+     FROM ${table} r JOIN users u ON u.id = r.user_id
+     JOIN ${table === 'announcement_reactions' ? 'announcements a ON a.id = r.announcement_id' : 'announcement_comments c ON c.id = r.comment_id'}
+     WHERE r.${idCol} = ? AND ${table === 'announcement_reactions' ? 'a.space_id' : 'c.space_id'} = ?
+     ORDER BY r.created_at DESC`, [id, spaceId]);
+  const counts = {};
+  REACTION_TYPES.forEach((t) => (counts[t] = 0));
+  rows.forEach((r) => { if (counts[r.reaction_type] != null) counts[r.reaction_type]++; });
+  return { total: rows.length, counts, users: rows.filter((r) => REACTIONS[r.reaction_type]).map((r) => ({ id: r.user_id, name: r.name, type: r.reaction_type })) };
+}
+
+async function setReaction(table, idCol, id, userId, type) {
+  if (!REACTIONS[type]) return null;
+  await pool.query(
+    `INSERT INTO ${table} (${idCol}, user_id, reaction_type) VALUES (?,?,?)
+     ON DUPLICATE KEY UPDATE reaction_type = VALUES(reaction_type), created_at = CURRENT_TIMESTAMP`,
+    [id, userId, type]);
+  return getReactionSummaries(table, idCol, [id], userId).then((m) => m[id]);
+}
+
+async function removeReaction(table, idCol, id, userId) {
+  await pool.query(`DELETE FROM ${table} WHERE ${idCol} = ? AND user_id = ?`, [id, userId]);
+  return getReactionSummaries(table, idCol, [id], userId).then((m) => m[id]);
+}
+
 // ---------- auth ----------
 app.post('/api/signup', wrap(async (req, res) => {
   const { name, email, password } = req.body;
@@ -175,14 +245,52 @@ app.get('/api/spaces/:id', auth, inSpace, wrap(async (req, res) => {
   res.json({ space, members, role: req.role, userId: req.user.id });
 }));
 
+async function getAnnouncement(spaceId, announcementId) {
+  const [[a]] = await pool.query('SELECT id, space_id, user_id FROM announcements WHERE id = ? AND space_id = ?',
+    [announcementId, spaceId]);
+  return a || null;
+}
+
+async function getComment(spaceId, announcementId, commentId) {
+  const [[c]] = await pool.query(
+    'SELECT id, announcement_id, space_id, user_id FROM announcement_comments WHERE id = ? AND announcement_id = ? AND space_id = ?',
+    [commentId, announcementId, spaceId]);
+  return c || null;
+}
+
+app.get('/api/reactions/config', auth, (req, res) => res.json(REACTIONS));
+
 // ---------- announcements (any member can post) ----------
 app.get('/api/spaces/:id/announcements', auth, inSpace, wrap(async (req, res) => {
   const [rows] = await pool.query(
     `SELECT a.id, a.content, a.created_at, a.user_id, u.name AS author
      FROM announcements a JOIN users u ON u.id = a.user_id
      WHERE a.space_id = ? ORDER BY a.created_at DESC`, [req.params.id]);
-  const files = await getFiles('announcement', rows.map((r) => r.id));
-  res.json(rows.map((r) => ({ ...r, files: files[r.id] || [] })));
+  const ids = rows.map((r) => r.id);
+  const [files, reactions] = await Promise.all([
+    getFiles('announcement', ids),
+    getReactionSummaries('announcement_reactions', 'announcement_id', ids, req.user.id)
+  ]);
+  let commentsBy = {};
+  let commentReactions = {};
+  if (ids.length) {
+    const [comments] = await pool.query(
+      `SELECT c.id, c.announcement_id, c.content, c.created_at, c.user_id, u.name AS author
+       FROM announcement_comments c JOIN users u ON u.id = c.user_id
+       WHERE c.announcement_id IN (?) ORDER BY c.created_at ASC`, [ids]);
+    const cids = comments.map((c) => c.id);
+    commentReactions = await getReactionSummaries('comment_reactions', 'comment_id', cids, req.user.id);
+    comments.forEach((c) => {
+      c.reactions = commentReactions[c.id] || emptyReactionSummary();
+      (commentsBy[c.announcement_id] = commentsBy[c.announcement_id] || []).push(c);
+    });
+  }
+  res.json(rows.map((r) => ({
+    ...r,
+    reactions: reactions[r.id] || emptyReactionSummary(),
+    files: files[r.id] || [],
+    comments: commentsBy[r.id] || []
+  })));
 }));
 
 app.post('/api/spaces/:id/announcements', auth, inSpace, upload.array('files', 5), wrap(async (req, res) => {
@@ -195,8 +303,7 @@ app.post('/api/spaces/:id/announcements', auth, inSpace, upload.array('files', 5
 }));
 
 app.delete('/api/spaces/:id/announcements/:aid', auth, inSpace, wrap(async (req, res) => {
-  const [[a]] = await pool.query('SELECT user_id FROM announcements WHERE id = ? AND space_id = ?',
-    [req.params.aid, req.params.id]);
+  const a = await getAnnouncement(req.params.id, req.params.aid);
   if (!a) return res.status(404).json({ error: 'Announcement not found.' });
   if (req.role !== 'admin' && a.user_id !== req.user.id) {
     return res.status(403).json({ error: 'You can only delete your own announcements.' });
@@ -204,6 +311,71 @@ app.delete('/api/spaces/:id/announcements/:aid', auth, inSpace, wrap(async (req,
   await pool.query("DELETE FROM attachments WHERE parent_type = 'announcement' AND parent_id = ?", [req.params.aid]);
   await pool.query('DELETE FROM announcements WHERE id = ?', [req.params.aid]);
   res.json({ ok: true });
+}));
+
+app.post('/api/spaces/:id/announcements/:aid/react', auth, inSpace, wrap(async (req, res) => {
+  const a = await getAnnouncement(req.params.id, req.params.aid);
+  if (!a) return res.status(404).json({ error: 'Announcement not found.' });
+  const reactions = await setReaction('announcement_reactions', 'announcement_id', a.id, req.user.id, req.body.type);
+  if (!reactions) return res.status(400).json({ error: 'Invalid reaction type.' });
+  res.json(reactions);
+}));
+
+app.delete('/api/spaces/:id/announcements/:aid/react', auth, inSpace, wrap(async (req, res) => {
+  const a = await getAnnouncement(req.params.id, req.params.aid);
+  if (!a) return res.status(404).json({ error: 'Announcement not found.' });
+  res.json(await removeReaction('announcement_reactions', 'announcement_id', a.id, req.user.id));
+}));
+
+app.get('/api/spaces/:id/announcements/:aid/reactions', auth, inSpace, wrap(async (req, res) => {
+  const a = await getAnnouncement(req.params.id, req.params.aid);
+  if (!a) return res.status(404).json({ error: 'Announcement not found.' });
+  res.json(await getReactionDetail('announcement_reactions', 'announcement_id', a.id, req.params.id));
+}));
+
+app.post('/api/spaces/:id/announcements/:aid/comments', auth, inSpace, wrap(async (req, res) => {
+  const a = await getAnnouncement(req.params.id, req.params.aid);
+  if (!a) return res.status(404).json({ error: 'Announcement not found.' });
+  const content = (req.body.content || '').trim();
+  if (!content) return res.status(400).json({ error: 'Write a comment before posting.' });
+  const [r] = await pool.query(
+    'INSERT INTO announcement_comments (announcement_id, space_id, user_id, content) VALUES (?,?,?,?)',
+    [a.id, req.params.id, req.user.id, content]);
+  const [[comment]] = await pool.query(
+    `SELECT c.id, c.announcement_id, c.content, c.created_at, c.user_id, u.name AS author
+     FROM announcement_comments c JOIN users u ON u.id = c.user_id WHERE c.id = ?`, [r.insertId]);
+  comment.reactions = emptyReactionSummary();
+  res.json(comment);
+}));
+
+app.delete('/api/spaces/:id/announcements/:aid/comments/:cid', auth, inSpace, wrap(async (req, res) => {
+  const c = await getComment(req.params.id, req.params.aid, req.params.cid);
+  if (!c) return res.status(404).json({ error: 'Comment not found.' });
+  if (req.role !== 'admin' && c.user_id !== req.user.id) {
+    return res.status(403).json({ error: 'You can only delete your own comments.' });
+  }
+  await pool.query('DELETE FROM announcement_comments WHERE id = ?', [c.id]);
+  res.json({ ok: true });
+}));
+
+app.post('/api/spaces/:id/announcements/:aid/comments/:cid/react', auth, inSpace, wrap(async (req, res) => {
+  const c = await getComment(req.params.id, req.params.aid, req.params.cid);
+  if (!c) return res.status(404).json({ error: 'Comment not found.' });
+  const reactions = await setReaction('comment_reactions', 'comment_id', c.id, req.user.id, req.body.type);
+  if (!reactions) return res.status(400).json({ error: 'Invalid reaction type.' });
+  res.json(reactions);
+}));
+
+app.delete('/api/spaces/:id/announcements/:aid/comments/:cid/react', auth, inSpace, wrap(async (req, res) => {
+  const c = await getComment(req.params.id, req.params.aid, req.params.cid);
+  if (!c) return res.status(404).json({ error: 'Comment not found.' });
+  res.json(await removeReaction('comment_reactions', 'comment_id', c.id, req.user.id));
+}));
+
+app.get('/api/spaces/:id/announcements/:aid/comments/:cid/reactions', auth, inSpace, wrap(async (req, res) => {
+  const c = await getComment(req.params.id, req.params.aid, req.params.cid);
+  if (!c) return res.status(404).json({ error: 'Comment not found.' });
+  res.json(await getReactionDetail('comment_reactions', 'comment_id', c.id, req.params.id));
 }));
 
 // ---------- assignments (admin posts, members submit) ----------

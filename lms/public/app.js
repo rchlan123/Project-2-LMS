@@ -2,6 +2,15 @@
 const APP_NAME = 'LMS';
 
 const $ = (id) => document.getElementById(id);
+const REACTIONS = {
+  like: { label: 'Like', emoji: '👍' },
+  love: { label: 'Love', emoji: '❤️' },
+  haha: { label: 'Haha', emoji: '😂' },
+  wow: { label: 'Wow', emoji: '😮' },
+  sad: { label: 'Sad', emoji: '😢' },
+  celebrate: { label: 'Celebrate', emoji: '👏' }
+};
+const REACTION_TYPES = Object.keys(REACTIONS);
 
 async function api(url, method = 'GET', body) {
   const res = await fetch(url, {
@@ -172,8 +181,119 @@ async function openPreview(id, name) {
   }
 }
 
+// ---------- reactions ----------
+function reactionState(wrap) {
+  return wrap ? JSON.parse(wrap.dataset.reactions || '{"counts":{},"total":0,"myReaction":null,"top":[]}') : { counts: {}, total: 0, myReaction: null, top: [] };
+}
+
+function renderReactionControls(wrap, state) {
+  if (!wrap) return;
+  state.counts = state.counts || {};
+  state.total = Number(state.total) || 0;
+  state.myReaction = state.myReaction && REACTIONS[state.myReaction] ? state.myReaction : null;
+  state.top = state.top || REACTION_TYPES.filter((t) => state.counts[t]).sort((a, b) => state.counts[b] - state.counts[a]).slice(0, 3);
+  wrap.dataset.reactions = JSON.stringify(state);
+  wrap.dataset.myReaction = state.myReaction || '';
+  const main = wrap.querySelector('.react-main');
+  if (main) {
+    main.className = `ghost small react-main${state.myReaction ? ' reacted react-' + state.myReaction : ''}`;
+    main.innerHTML = state.myReaction ? `<span class="react-emoji">${REACTIONS[state.myReaction].emoji}</span>${REACTIONS[state.myReaction].label}` : 'React';
+  }
+  const summary = wrap.querySelector('.reaction-summary');
+  if (summary) {
+    summary.disabled = state.total === 0;
+    summary.innerHTML = state.total ? `<span class="reaction-icons">${state.top.map((t) => `<span>${REACTIONS[t].emoji}</span>`).join('')}</span><span>${state.total}</span>` : '';
+  }
+  wrap.querySelectorAll('.reaction-choice').forEach((btn) => btn.classList.toggle('selected', btn.dataset.type === state.myReaction));
+}
+
+function reactionWrap(data, endpoint) {
+  const state = data && data.reactions ? data.reactions : { counts: {}, total: 0, myReaction: null, top: [] };
+  const id = 'rx-' + Math.random().toString(36).slice(2, 9);
+  requestAnimationFrame(() => renderReactionControls($(id), state));
+  return `
+    <div class="reaction-wrap" id="${id}" data-endpoint="${esc(endpoint)}">
+      <div class="reaction-trigger">
+        <button type="button" class="ghost small react-main">React</button>
+        <div class="reaction-picker" role="group" aria-label="Reactions">
+          ${REACTION_TYPES.map((t) => `<button type="button" class="reaction-choice" data-type="${t}" title="${REACTIONS[t].label}" aria-label="${REACTIONS[t].label}">${REACTIONS[t].emoji}</button>`).join('')}
+        </div>
+      </div>
+      <button type="button" class="reaction-summary" aria-label="View reactions"></button>
+    </div>`;
+}
+
+let reactionHoldTimer, reactionHoldFired;
+function openReactionPicker(wrap) { document.querySelectorAll('.reaction-wrap.open').forEach((w) => w !== wrap && w.classList.remove('open')); wrap.classList.add('open'); }
+function closeReactionPickers() { document.querySelectorAll('.reaction-wrap.open').forEach((w) => w.classList.remove('open')); }
+
+async function applyReaction(wrap, type) {
+  const endpoint = wrap.dataset.endpoint;
+  const current = reactionState(wrap);
+  try {
+    const next = current.myReaction === type ? await api(endpoint, 'DELETE') : await api(endpoint, 'POST', { type });
+    renderReactionControls(wrap, next);
+  } catch (err) { alert(err.message); }
+  closeReactionPickers();
+}
+
+function closeReactionModal() {
+  const m = document.getElementById('reactionModal');
+  if (m) m.remove();
+}
+
+async function openReactionModal(wrap) {
+  closeReactionModal();
+  const box = document.createElement('div');
+  box.id = 'reactionModal';
+  box.className = 'reaction-modal';
+  box.innerHTML = `<div class="reaction-modal-card"><div class="row"><strong>Reactions</strong><button class="ghost small" id="reactionModalClose">Close</button></div><p class="muted">Loading...</p></div>`;
+  document.body.appendChild(box);
+  $('reactionModalClose').onclick = closeReactionModal;
+  box.addEventListener('click', (e) => { if (e.target === box) closeReactionModal(); });
+  try {
+    const data = await api(wrap.dataset.endpoint.replace(/\/react$/, '/reactions'));
+    if (!document.getElementById('reactionModal')) return;
+    const tabs = ['all', ...REACTION_TYPES.filter((t) => data.counts && data.counts[t])];
+    box.querySelector('.reaction-modal-card').innerHTML = `
+      <div class="row"><strong>Reactions</strong><button class="ghost small" id="reactionModalClose">Close</button></div>
+      <div class="reaction-tabs">${tabs.map((t, i) => `<button class="ghost small ${i ? '' : 'active'}" data-tab="${t}">${t === 'all' ? 'All ' + data.total : REACTIONS[t].emoji + ' ' + data.counts[t]}</button>`).join('')}</div>
+      <div class="reaction-users">${data.users.length ? data.users.map((u) => `<div class="reaction-user" data-type="${u.type}"><span>${show(u.name)}</span><span>${REACTIONS[u.type].emoji}</span></div>`).join('') : '<p class="muted">No reactions yet.</p>'}</div>`;
+    $('reactionModalClose').onclick = closeReactionModal;
+    box.querySelectorAll('.reaction-tabs button').forEach((btn) => btn.onclick = () => {
+      box.querySelectorAll('.reaction-tabs button').forEach((b) => b.classList.toggle('active', b === btn));
+      box.querySelectorAll('.reaction-user').forEach((row) => row.style.display = btn.dataset.tab === 'all' || row.dataset.type === btn.dataset.tab ? '' : 'none');
+    });
+  } catch (err) { if (document.getElementById('reactionModal')) box.querySelector('.reaction-modal-card').innerHTML = `<p class="error">${esc(err.message)}</p>`; }
+}
+
 document.addEventListener('click', (e) => {
-  const el = e.target.closest('[data-preview]');
-  if (el) { e.preventDefault(); openPreview(el.dataset.preview, el.dataset.name); }
+  const preview = e.target.closest('[data-preview]');
+  if (preview) { e.preventDefault(); openPreview(preview.dataset.preview, preview.dataset.name); return; }
+  const choice = e.target.closest('.reaction-choice');
+  if (choice) { applyReaction(choice.closest('.reaction-wrap'), choice.dataset.type); return; }
+  const summary = e.target.closest('.reaction-summary');
+  if (summary && !summary.disabled) { openReactionModal(summary.closest('.reaction-wrap')); return; }
+  const main = e.target.closest('.react-main');
+  if (main) {
+    const wrap = main.closest('.reaction-wrap');
+    if (reactionHoldFired) { reactionHoldFired = false; return; }
+    const my = wrap.dataset.myReaction;
+    if (my) applyReaction(wrap, my); else openReactionPicker(wrap);
+    return;
+  }
+  if (!e.target.closest('.reaction-wrap')) closeReactionPickers();
 });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePreview(); });
+
+document.addEventListener('pointerdown', (e) => {
+  const main = e.target.closest('.react-main');
+  if (!main || e.pointerType === 'mouse') return;
+  reactionHoldFired = false;
+  clearTimeout(reactionHoldTimer);
+  reactionHoldTimer = setTimeout(() => { reactionHoldFired = true; openReactionPicker(main.closest('.reaction-wrap')); }, 450);
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => document.addEventListener(ev, () => clearTimeout(reactionHoldTimer)));
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { closePreview(); closeReactionModal(); closeReactionPickers(); }
+});
