@@ -6,6 +6,8 @@ const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const path = require('path');
 const { pool, initDb } = require('./db');
+const crypto = require('crypto');
+const nodemailer = require('nodemailer');
 
 const app = express();
 const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
