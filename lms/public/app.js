@@ -336,3 +336,33 @@ document.addEventListener('pointerout', (e) => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { closePreview(); closeReactionModal(); closeReactionPickers(); }
 });
+
+// Add show/hide buttons to all password fields
+document.querySelectorAll('input[type="password"]').forEach(input => {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'password-field';
+
+  input.parentNode.insertBefore(wrapper, input);
+  wrapper.appendChild(input);
+
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'password-toggle';
+  toggle.innerHTML = '<i data-lucide="eye-off"></i>';
+  toggle.setAttribute('aria-label', 'Show password');
+
+  wrapper.appendChild(toggle);
+
+  lucide.createIcons();
+
+  toggle.addEventListener('click', () => {
+    const isHidden = input.type === 'password';
+    input.type = isHidden ? 'text' : 'password';
+
+    toggle.innerHTML = isHidden
+      ? '<i data-lucide="eye"></i>'
+      : '<i data-lucide="eye-off"></i>';
+
+    lucide.createIcons();
+  });
+});
