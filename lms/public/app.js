@@ -38,8 +38,6 @@ function fmt(date) {
 }
 
 // Fills the header bar and returns the logged-in user
-async function loadHeader() {
-  const { user } = await api('/api/me');
   async function loadHeader() {
   const { user } = await api('/api/me');
 
