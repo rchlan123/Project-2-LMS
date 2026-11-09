@@ -40,13 +40,30 @@ function fmt(date) {
 // Fills the header bar and returns the logged-in user
 async function loadHeader() {
   const { user } = await api('/api/me');
+  async function loadHeader() {
+  const { user } = await api('/api/me');
+
   $('header').innerHTML = `
     <div class="bar">
       <a class="brand" href="/dashboard.html">${APP_NAME}</a>
-      <div class="right"><span>${show(user.name)}</span><button class="ghost small" id="logout">Log out</button></div>
+      <div class="right">
+        <span>${show(user.name)}</span>
+
+        <a class="ghost small" href="/change-password.html">
+          Change Password
+        </a>
+
+        <button class="ghost small" id="logout">Log out</button>
+      </div>
     </div>`;
-  $('logout').onclick = async () => { await api('/api/logout', 'POST'); location.href = '/'; };
+
+  $('logout').onclick = async () => {
+    await api('/api/logout', 'POST');
+    location.href = '/';
+  };
+
   return user;
+}
 }
 
 document.querySelectorAll('.app-name').forEach((el) => (el.textContent = APP_NAME));
