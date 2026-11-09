@@ -118,7 +118,7 @@ const tables = [
     PRIMARY KEY (comment_id, user_id),
     FOREIGN KEY (comment_id) REFERENCES announcement_comments(id) ON DELETE CASCADE,
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-  )`
+  )`,
   `CREATE TABLE IF NOT EXISTS password_resets (
   id INT AUTO_INCREMENT PRIMARY KEY,
   user_id INT NOT NULL,
