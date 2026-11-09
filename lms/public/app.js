@@ -62,7 +62,6 @@ function fmt(date) {
 
   return user;
 }
-}
 
 document.querySelectorAll('.app-name').forEach((el) => (el.textContent = APP_NAME));
 
