@@ -7,20 +7,29 @@ const multer = require('multer');
 const path = require('path');
 const { pool, initDb } = require('./db');
 const crypto = require('crypto');
-const nodemailer = require('nodemailer');
+let nodemailer = null;
+try {
+  nodemailer = require('nodemailer');
+} catch (e) {
+  nodemailer = null;
+}
 
 const app = express();
 const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
 
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST,
-  port: Number(process.env.SMTP_PORT || 587),
-  secure: process.env.SMTP_SECURE === 'true',
-  auth: {
-    user: process.env.SMTP_USER,
-    pass: process.env.SMTP_PASSWORD
+let transporter = null;
+if (nodemailer && process.env.SMTP_HOST) {
+  try {
+    transporter = nodemailer.createTransport({
+      host: process.env.SMTP_HOST,
+      port: Number(process.env.SMTP_PORT || 587),
+      secure: process.env.SMTP_SECURE === 'true',
+      auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD } : undefined
+    });
+  } catch (e) {
+    transporter = null;
   }
-});
+}
 
 const REACTIONS = {
   like: { label: 'Like', emoji: '👍' },
@@ -242,14 +251,23 @@ app.post('/api/forgot-password', wrap(async (req, res) => {
     );
 
     const resetLink =
-      `${process.env.APP_URL}/reset-password.html?token=${token}`;
+      `${process.env.APP_URL || 'http://localhost:3000'}/reset-password.html?token=${token}`;
 
-    await transporter.sendMail({
-      from: process.env.SMTP_USER,
-      to: users[0].email,
-      subject: 'LMS Password Reset',
-      text: `Reset your password using this link: ${resetLink}`
-    });
+    try {
+      if (transporter) {
+        await transporter.sendMail({
+          from: process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@lms.local',
+          to: users[0].email,
+          subject: 'LMS Password Reset',
+          text: `Reset your password using this link: ${resetLink}`
+        });
+      } else {
+        console.log('Password reset link (no SMTP configured):', resetLink);
+      }
+    } catch (err) {
+      console.error('Failed to send reset email:', err.message);
+      console.log('Password reset link:', resetLink);
+    }
   }
 
   res.json({

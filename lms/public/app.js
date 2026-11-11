@@ -62,6 +62,7 @@ function fmt(date) {
           </div>
         </div>
         <span>${show(user.name)}</span>
+        <a class="ghost small" href="/change-password.html">Change Password</a>
         <button class="ghost small" id="logout">Log out</button>
       </div>
     </div>`;
@@ -152,23 +153,6 @@ function fmt(date) {
   loadNotifications();
   setInterval(loadNotifications, 60000);
 
-=======
-        <span>${show(user.name)}</span>
-
-        <a class="ghost small" href="/change-password.html">
-          Change Password
-        </a>
-
-        <button class="ghost small" id="logout">Log out</button>
-      </div>
-    </div>`;
-
-  $('logout').onclick = async () => {
-    await api('/api/logout', 'POST');
-    location.href = '/';
-  };
-
->>>>>>> 31fa7f93c39efc54195d956fff7dde1fc9505a4a
   return user;
 }
 
