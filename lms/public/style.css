@@ -132,3 +132,39 @@ button.file { background: var(--white); color: var(--blue); font-weight: 400; pa
 .viewer-body .muted { color: #d6d5e8; }
 .viewer-img { max-width: 100%; max-height: 100%; object-fit: contain; margin: auto; }
 .viewer-text { background: var(--white); width: 100%; max-width: 900px; padding: 16px; border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; margin: 0; }
+
+.password-field {
+  position: relative;
+  width: 100%;
+}
+
+.password-field input {
+  width: 100%;
+  padding-right: 45px;
+}
+
+.password-toggle {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 5px;
+  color: inherit;
+}
+
+.password-toggle svg {
+  width: 18px;
+  height: 18px;
+}
+.success {
+  color: #198754;
+  font-size: 14px;
+  margin-top: 10px;
+}
+.error:empty,
+.success:empty {
+  display: none;
+}

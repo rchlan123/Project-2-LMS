@@ -38,8 +38,9 @@ function fmt(date) {
 }
 
 // Fills the header bar and returns the logged-in user
-async function loadHeader() {
+  async function loadHeader() {
   const { user } = await api('/api/me');
+
   $('header').innerHTML = `
     <div class="bar">
       <a class="brand" href="/dashboard.html">${APP_NAME}</a>
@@ -151,6 +152,23 @@ async function loadHeader() {
   loadNotifications();
   setInterval(loadNotifications, 60000);
 
+=======
+        <span>${show(user.name)}</span>
+
+        <a class="ghost small" href="/change-password.html">
+          Change Password
+        </a>
+
+        <button class="ghost small" id="logout">Log out</button>
+      </div>
+    </div>`;
+
+  $('logout').onclick = async () => {
+    await api('/api/logout', 'POST');
+    location.href = '/';
+  };
+
+>>>>>>> 31fa7f93c39efc54195d956fff7dde1fc9505a4a
   return user;
 }
 
@@ -426,4 +444,34 @@ document.addEventListener('pointerout', (e) => {
 
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { closePreview(); closeReactionModal(); closeReactionPickers(); }
+});
+
+// Add show/hide buttons to all password fields
+document.querySelectorAll('input[type="password"]').forEach(input => {
+  const wrapper = document.createElement('div');
+  wrapper.className = 'password-field';
+
+  input.parentNode.insertBefore(wrapper, input);
+  wrapper.appendChild(input);
+
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'password-toggle';
+  toggle.innerHTML = '<i data-lucide="eye-off"></i>';
+  toggle.setAttribute('aria-label', 'Show password');
+
+  wrapper.appendChild(toggle);
+
+  lucide.createIcons();
+
+  toggle.addEventListener('click', () => {
+    const isHidden = input.type === 'password';
+    input.type = isHidden ? 'text' : 'password';
+
+    toggle.innerHTML = isHidden
+      ? '<i data-lucide="eye"></i>'
+      : '<i data-lucide="eye-off"></i>';
+
+    lucide.createIcons();
+  });
 });

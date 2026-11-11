@@ -6,9 +6,21 @@ const jwt = require('jsonwebtoken');
 const multer = require('multer');
 const path = require('path');
 const { pool, initDb } = require('./db');
+const crypto = require('crypto');
+const nodemailer = require('nodemailer');
 
 const app = express();
 const SECRET = process.env.JWT_SECRET || 'dev-secret-change-me';
+
+const transporter = nodemailer.createTransport({
+  host: process.env.SMTP_HOST,
+  port: Number(process.env.SMTP_PORT || 587),
+  secure: process.env.SMTP_SECURE === 'true',
+  auth: {
+    user: process.env.SMTP_USER,
+    pass: process.env.SMTP_PASSWORD
+  }
+});
 
 const REACTIONS = {
   like: { label: 'Like', emoji: '👍' },
@@ -203,10 +215,131 @@ app.post('/api/login', wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// ---------- forgot password ----------
+
+app.post('/api/forgot-password', wrap(async (req, res) => {
+  const email = (req.body.email || '').trim().toLowerCase();
+
+  const [users] = await pool.query(
+    'SELECT id, email FROM users WHERE email = ?',
+    [email]
+  );
+
+  // Return the same response whether the email exists or not.
+  if (users.length) {
+    const token = crypto.randomBytes(32).toString('hex');
+
+    const tokenHash = crypto
+      .createHash('sha256')
+      .update(token)
+      .digest('hex');
+
+    await pool.query(
+      `INSERT INTO password_resets
+       (user_id, token_hash, expires_at)
+       VALUES (?, ?, DATE_ADD(UTC_TIMESTAMP(), INTERVAL 1 HOUR))`,
+      [users[0].id, tokenHash]
+    );
+
+    const resetLink =
+      `${process.env.APP_URL}/reset-password.html?token=${token}`;
+
+    await transporter.sendMail({
+      from: process.env.SMTP_USER,
+      to: users[0].email,
+      subject: 'LMS Password Reset',
+      text: `Reset your password using this link: ${resetLink}`
+    });
+  }
+
+  res.json({
+    message: 'If that email is registered, a password reset link has been sent.'
+  });
+}));
+
+// ---------- reset password ----------
+
+app.post('/api/reset-password', wrap(async (req, res) => {
+  const { token, password } = req.body;
+
+  if (!token || !password || password.length < 6) {
+    return res.status(400).json({
+      error: 'Enter a valid token and a password of at least 6 characters.'
+    });
+  }
+
+  const tokenHash = crypto
+    .createHash('sha256')
+    .update(token)
+    .digest('hex');
+
+  const [rows] = await pool.query(
+    `SELECT * FROM password_resets
+     WHERE token_hash = ?
+     AND expires_at > UTC_TIMESTAMP()
+     LIMIT 1`,
+    [tokenHash]
+  );
+
+  if (!rows.length) {
+    return res.status(400).json({
+      error: 'Invalid or expired reset link.'
+    });
+  }
+
+  const hash = await bcrypt.hash(password, 10);
+
+  await pool.query(
+    'UPDATE users SET password_hash = ? WHERE id = ?',
+    [hash, rows[0].user_id]
+  );
+
+  // Delete all outstanding reset tokens for this account.
+  await pool.query(
+    'DELETE FROM password_resets WHERE user_id = ?',
+    [rows[0].user_id]
+  );
+
+  res.json({ message: 'Password successfully changed.' });
+}));
+
 app.post('/api/logout', (req, res) => {
   res.clearCookie('token');
   res.json({ ok: true });
 });
+
+// ---------- change password ----------
+
+app.post('/api/change-password', auth, wrap(async (req, res) => {
+  const { currentPassword, newPassword } = req.body;
+
+  if (!currentPassword || !newPassword || newPassword.length < 6) {
+    return res.status(400).json({
+      error: 'Enter your current password and a new password of at least 6 characters.'
+    });
+  }
+
+  const [users] = await pool.query(
+    'SELECT password_hash FROM users WHERE id = ?',
+    [req.user.id]
+  );
+
+  if (!users.length ||
+      !(await bcrypt.compare(currentPassword, users[0].password_hash))) {
+    return res.status(400).json({
+      error: 'Your current password is incorrect.'
+    });
+  }
+
+  const hash = await bcrypt.hash(newPassword, 10);
+
+  await pool.query(
+    'UPDATE users SET password_hash = ? WHERE id = ?',
+    [hash, req.user.id]
+  );
+
+  res.json({ message: 'Password successfully changed.' });
+}));
 
 app.get('/api/me', auth, (req, res) => res.json({ user: { id: req.user.id, name: req.user.name } }));
 
