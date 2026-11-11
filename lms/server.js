@@ -37,6 +37,15 @@ app.use(cookieParser());
 app.use(express.static('public'));
 app.get('/health', (req, res) => res.send('ok')); // for keep-alive pings
 
+// ---------- notifications helpers ----------
+async function createNotification({ userId, spaceId = null, type = 'info', title, message, link = '' }) {
+  if (!userId || !title || !message) return;
+  await pool.query(
+    'INSERT INTO notifications (user_id, space_id, type, title, message, link) VALUES (?,?,?,?,?,?)',
+    [userId, spaceId, type, title, message, link]
+  );
+}
+
 // ---------- helpers ----------
 const wrap = (fn) => (req, res, next) =>
   fn(req, res, next).catch((err) => {
@@ -201,6 +210,28 @@ app.post('/api/logout', (req, res) => {
 
 app.get('/api/me', auth, (req, res) => res.json({ user: { id: req.user.id, name: req.user.name } }));
 
+// ---------- notifications ----------
+app.get('/api/notifications', auth, wrap(async (req, res) => {
+  const [rows] = await pool.query(
+    `SELECT id, space_id, type, title, message, link, read_at, created_at
+     FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 50`,
+    [req.user.id]
+  );
+  const [[unread]] = await pool.query('SELECT COUNT(*) AS cnt FROM notifications WHERE user_id = ? AND read_at IS NULL', [req.user.id]);
+  res.json({ notifications: rows, unreadCount: unread.cnt || 0 });
+}));
+
+app.post('/api/notifications/:id/read', auth, wrap(async (req, res) => {
+  await pool.query('UPDATE notifications SET read_at = NOW() WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
+  const [[unread]] = await pool.query('SELECT COUNT(*) AS cnt FROM notifications WHERE user_id = ? AND read_at IS NULL', [req.user.id]);
+  res.json({ ok: true, unreadCount: unread.cnt || 0 });
+}));
+
+app.post('/api/notifications/read-all', auth, wrap(async (req, res) => {
+  await pool.query('UPDATE notifications SET read_at = NOW() WHERE user_id = ? AND read_at IS NULL', [req.user.id]);
+  res.json({ ok: true, unreadCount: 0 });
+}));
+
 // ---------- spaces ----------
 app.get('/api/spaces', auth, wrap(async (req, res) => {
   const [rows] = await pool.query(
@@ -299,6 +330,21 @@ app.post('/api/spaces/:id/announcements', auth, inSpace, upload.array('files', 5
   const [r] = await pool.query('INSERT INTO announcements (space_id, user_id, content) VALUES (?,?,?)',
     [req.params.id, req.user.id, content]);
   await saveFiles(req.files, req.params.id, req.user.id, 'announcement', r.insertId);
+  const [[space]] = await pool.query('SELECT name, owner_id FROM spaces WHERE id = ?', [req.params.id]);
+  const [members] = await pool.query('SELECT user_id FROM members WHERE space_id = ? AND user_id != ?', [req.params.id, req.user.id]);
+  const recipients = new Set(members.map((m) => m.user_id));
+  if (space && space.owner_id && space.owner_id !== req.user.id) recipients.add(space.owner_id);
+  const preview = content.length > 80 ? content.slice(0, 77) + '...' : content || (req.files && req.files.length ? '(attached files)' : '');
+  for (const uid of recipients) {
+    await createNotification({
+      userId: uid,
+      spaceId: req.params.id,
+      type: 'announcement',
+      title: `New announcement in ${space ? space.name : 'space'}`,
+      message: preview,
+      link: `/space.html?id=${req.params.id}`
+    });
+  }
   res.json({ ok: true });
 }));
 
@@ -395,6 +441,20 @@ app.post('/api/spaces/:id/assignments', auth, inSpace, upload.array('files', 5),
   const [r] = await pool.query('INSERT INTO assignments (space_id, title, instructions, due_date) VALUES (?,?,?,?)',
     [req.params.id, title.trim(), (instructions || '').trim(), due ? new Date(due) : null]);
   await saveFiles(req.files, req.params.id, req.user.id, 'assignment', r.insertId);
+  const [[space]] = await pool.query('SELECT name FROM spaces WHERE id = ?', [req.params.id]);
+  const [members] = await pool.query('SELECT user_id FROM members WHERE space_id = ?', [req.params.id]);
+  const preview = (instructions || '').trim().length > 80 ? (instructions || '').trim().slice(0, 77) + '...' : ((instructions || '').trim() || 'New assignment posted.');
+  for (const m of members) {
+    if (m.user_id === req.user.id) continue;
+    await createNotification({
+      userId: m.user_id,
+      spaceId: req.params.id,
+      type: 'assignment',
+      title: `New assignment in ${space ? space.name : 'space'}: ${title.trim()}`,
+      message: preview,
+      link: `/assignment.html?id=${r.insertId}`
+    });
+  }
   res.json({ ok: true });
 }));
 
@@ -426,7 +486,7 @@ app.get('/api/assignments/:aid', auth, wrap(async (req, res) => {
 }));
 
 app.post('/api/assignments/:aid/submit', auth, upload.array('files', 5), wrap(async (req, res) => {
-  const [[a]] = await pool.query('SELECT space_id FROM assignments WHERE id = ?', [req.params.aid]);
+  const [[a]] = await pool.query('SELECT space_id, title FROM assignments WHERE id = ?', [req.params.aid]);
   if (!a) return res.status(404).json({ error: 'Assignment not found.' });
   const role = await getRole(a.space_id, req.user.id);
   if (role !== 'member') return res.status(403).json({ error: 'Only members can submit work.' });
@@ -442,6 +502,18 @@ app.post('/api/assignments/:aid/submit', auth, upload.array('files', 5), wrap(as
     // New files replace the ones submitted before
     await pool.query("DELETE FROM attachments WHERE parent_type = 'submission' AND parent_id = ?", [sub.id]);
     await saveFiles(req.files, a.space_id, req.user.id, 'submission', sub.id);
+  }
+  const [[space]] = await pool.query('SELECT owner_id, name FROM spaces WHERE id = ?', [a.space_id]);
+  const [[submitter]] = await pool.query('SELECT name FROM users WHERE id = ?', [req.user.id]);
+  if (space && space.owner_id && space.owner_id !== req.user.id) {
+    await createNotification({
+      userId: space.owner_id,
+      spaceId: a.space_id,
+      type: 'submission',
+      title: `New submission in ${space.name || 'space'}`,
+      message: `${submitter ? submitter.name : 'A member'} submitted to "${a.title}".`,
+      link: `/assignment.html?id=${req.params.aid}`
+    });
   }
   res.json({ ok: true });
 }));

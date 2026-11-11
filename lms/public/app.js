@@ -43,9 +43,114 @@ async function loadHeader() {
   $('header').innerHTML = `
     <div class="bar">
       <a class="brand" href="/dashboard.html">${APP_NAME}</a>
-      <div class="right"><span>${show(user.name)}</span><button class="ghost small" id="logout">Log out</button></div>
+      <div class="right">
+        <div class="notif-wrap" id="notifWrap">
+          <button class="notif-btn" id="notifBtn" aria-haspopup="true" aria-expanded="false" title="Notifications">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path>
+              <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path>
+            </svg>
+            <span class="notif-badge" id="notifBadge" style="display:none">0</span>
+          </button>
+          <div class="notif-dropdown" id="notifDropdown" role="menu" aria-label="Notifications">
+            <div class="notif-head">
+              <strong>Notifications</strong>
+              <button class="ghost small" id="notifMarkAll">Mark all as read</button>
+            </div>
+            <div class="notif-list" id="notifList"><p class="muted">Loading...</p></div>
+          </div>
+        </div>
+        <span>${show(user.name)}</span>
+        <button class="ghost small" id="logout">Log out</button>
+      </div>
     </div>`;
   $('logout').onclick = async () => { await api('/api/logout', 'POST'); location.href = '/'; };
+
+  const notifWrap = $('notifWrap');
+  const notifBtn = $('notifBtn');
+  const notifDropdown = $('notifDropdown');
+  const notifBadge = $('notifBadge');
+  const notifList = $('notifList');
+  const notifMarkAll = $('notifMarkAll');
+
+  function closeNotif() {
+    notifDropdown.classList.remove('open');
+    notifBtn.setAttribute('aria-expanded', 'false');
+  }
+  function openNotif() {
+    notifDropdown.classList.add('open');
+    notifBtn.setAttribute('aria-expanded', 'true');
+  }
+
+  notifBtn.onclick = (e) => {
+    e.stopPropagation();
+    if (notifDropdown.classList.contains('open')) closeNotif();
+    else { loadNotifications(); openNotif(); }
+  };
+  document.addEventListener('click', (e) => {
+    if (!notifWrap.contains(e.target)) closeNotif();
+  });
+
+  notifMarkAll.onclick = async (e) => {
+    e.stopPropagation();
+    try {
+      await api('/api/notifications/read-all', 'POST');
+      await loadNotifications();
+    } catch (err) {}
+  };
+
+  async function loadNotifications() {
+    try {
+      const res = await api('/api/notifications');
+      const count = Number(res.unreadCount || 0);
+      if (count > 0) {
+        notifBadge.textContent = count > 99 ? '99+' : String(count);
+        notifBadge.style.display = 'flex';
+      } else {
+        notifBadge.style.display = 'none';
+      }
+      const items = res.notifications || [];
+      if (!items.length) {
+        notifList.innerHTML = '<p class="muted" style="padding:10px 12px">No notifications yet.</p>';
+        return;
+      }
+      notifList.innerHTML = items.map((n) => {
+        const unread = !n.read_at;
+        const time = n.created_at ? fmt(n.created_at) : '';
+        const link = n.link ? esc(n.link) : '#';
+        return `
+          <div class="notif-item ${unread ? 'unread' : ''}" data-id="${n.id}" data-link="${link}">
+            <div class="notif-item-main">
+              <div class="notif-title">${show(n.title)}</div>
+              <div class="notif-msg">${show(n.message)}</div>
+              <div class="notif-time muted">${time}</div>
+            </div>
+            ${unread ? '<span class="notif-dot" title="Unread"></span>' : ''}
+          </div>
+        `;
+      }).join('');
+      notifList.querySelectorAll('.notif-item').forEach((el) => {
+        el.onclick = async () => {
+          const id = el.dataset.id;
+          const link = el.dataset.link && el.dataset.link !== '#' ? el.dataset.link : null;
+          try {
+            if (el.classList.contains('unread')) {
+              await api('/api/notifications/' + id + '/read', 'POST');
+            }
+          } catch (err) {}
+          closeNotif();
+          if (link) location.href = link;
+          else await loadNotifications();
+        };
+      });
+    } catch (err) {
+      notifList.innerHTML = '<p class="muted" style="padding:10px 12px">Failed to load.</p>';
+    }
+  }
+
+  loadNotifications();
+  setInterval(loadNotifications, 60000);
+
   return user;
 }
 
