@@ -112,8 +112,22 @@ function fmt(date) {
         notifBadge.style.display = 'none';
       }
       const items = res.notifications || [];
+      let footer = '';
+      if (items.length) {
+        const hasRead = items.some((n) => !!n.read_at);
+        if (hasRead) {
+          footer = `<div class="notif-footer"><button class="ghost small" id="notifDeleteRead">Delete read notifications</button></div>`;
+        }
+      }
       if (!items.length) {
-        notifList.innerHTML = '<p class="muted" style="padding:10px 12px">No notifications yet.</p>';
+        notifList.innerHTML = '<p class="muted" style="padding:10px 12px">No notifications yet.</p>' + footer;
+        const delRead = document.getElementById('notifDeleteRead');
+        if (delRead) {
+          delRead.onclick = async (ev) => {
+            ev.stopPropagation();
+            try { await api('/api/notifications', 'DELETE'); await loadNotifications(); } catch (err) {}
+          };
+        }
         return;
       }
       notifList.innerHTML = items.map((n) => {
@@ -123,16 +137,21 @@ function fmt(date) {
         return `
           <div class="notif-item ${unread ? 'unread' : ''}" data-id="${n.id}" data-link="${link}">
             <div class="notif-item-main">
-              <div class="notif-title">${show(n.title)}</div>
+              <div class="notif-title-row">
+                <div class="notif-title">${show(n.title)}</div>
+                <span class="notif-status">${unread ? 'Unread' : 'Read'}</span>
+              </div>
               <div class="notif-msg">${show(n.message)}</div>
               <div class="notif-time muted">${time}</div>
             </div>
             ${unread ? '<span class="notif-dot" title="Unread"></span>' : ''}
+            <button class="notif-del" data-action="delete" title="Delete notification" aria-label="Delete notification">&times;</button>
           </div>
         `;
-      }).join('');
+      }).join('') + footer;
       notifList.querySelectorAll('.notif-item').forEach((el) => {
-        el.onclick = async () => {
+        el.onclick = async (e) => {
+          if (e.target && e.target.dataset && e.target.dataset.action === 'delete') return;
           const id = el.dataset.id;
           const link = el.dataset.link && el.dataset.link !== '#' ? el.dataset.link : null;
           try {
@@ -144,7 +163,25 @@ function fmt(date) {
           if (link) location.href = link;
           else await loadNotifications();
         };
+        const delBtn = el.querySelector('.notif-del');
+        if (delBtn) {
+          delBtn.onclick = async (e) => {
+            e.stopPropagation();
+            const id = el.dataset.id;
+            try {
+              await api('/api/notifications/' + id, 'DELETE');
+              await loadNotifications();
+            } catch (err) {}
+          };
+        }
       });
+      const delRead = document.getElementById('notifDeleteRead');
+      if (delRead) {
+        delRead.onclick = async (e) => {
+          e.stopPropagation();
+          try { await api('/api/notifications', 'DELETE'); await loadNotifications(); } catch (err) {}
+        };
+      }
     } catch (err) {
       notifList.innerHTML = '<p class="muted" style="padding:10px 12px">Failed to load.</p>';
     }

@@ -383,6 +383,18 @@ app.post('/api/notifications/read-all', auth, wrap(async (req, res) => {
   res.json({ ok: true, unreadCount: 0 });
 }));
 
+app.delete('/api/notifications/:id', auth, wrap(async (req, res) => {
+  await pool.query('DELETE FROM notifications WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
+  const [[unread]] = await pool.query('SELECT COUNT(*) AS cnt FROM notifications WHERE user_id = ? AND read_at IS NULL', [req.user.id]);
+  res.json({ ok: true, unreadCount: unread.cnt || 0 });
+}));
+
+app.delete('/api/notifications', auth, wrap(async (req, res) => {
+  await pool.query('DELETE FROM notifications WHERE user_id = ? AND read_at IS NOT NULL', [req.user.id]);
+  const [[unread]] = await pool.query('SELECT COUNT(*) AS cnt FROM notifications WHERE user_id = ? AND read_at IS NULL', [req.user.id]);
+  res.json({ ok: true, unreadCount: unread.cnt || 0 });
+}));
+
 // ---------- spaces ----------
 app.get('/api/spaces', auth, wrap(async (req, res) => {
   const [rows] = await pool.query(
