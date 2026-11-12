@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Edit profile</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <div class="auth">
+    <span class="brand app-name">LMS</span>
+
+    <div class="card">
+      <h2>Edit profile</h2>
+
+      <input id="name" placeholder="Full name">
+      <input id="email" type="email" placeholder="Email">
+
+      <p class="muted">Changing your email? Enter your current password to confirm.</p>
+      <input type="password" id="currentPassword" placeholder="Current password (only needed to change email)">
+
+      <p class="error" id="error"></p>
+      <p class="muted" id="ok"></p>
+
+      <button id="submit">Save changes</button>
+
+      <p class="muted">
+        <a href="/dashboard.html">Back to Dashboard</a>
+      </p>
+    </div>
+  </div>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="/app.js"></script>
+  <script>
+    api('/api/profile').then((u) => {
+      $('name').value = u.name;
+      $('email').value = u.email;
+    }).catch(() => {});
+
+    $('submit').onclick = async () => {
+      $('error').textContent = '';
+      $('ok').textContent = '';
+      try {
+        const result = await api('/api/profile', 'PUT', {
+          name: $('name').value,
+          email: $('email').value,
+          currentPassword: $('currentPassword').value
+        });
+        $('currentPassword').value = '';
+        $('ok').textContent = result.message;
+      } catch (err) {
+        $('error').textContent = err.message;
+      }
+    };
+  </script>
+</body>
+</html>

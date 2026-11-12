@@ -43,7 +43,15 @@ function fmt(date) {
 
   $('header').innerHTML = `
     <div class="bar">
-      <a class="brand" href="/dashboard.html">${APP_NAME}</a>
+      <div class="brand-wrap">
+        <a class="brand" href="/dashboard.html">${APP_NAME}</a>
+        <a class="home-btn" href="/dashboard.html" title="Home" aria-label="Home">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"></path>
+            <path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+          </svg>
+        </a>
+      </div>
       <div class="right">
         <div class="notif-wrap" id="notifWrap">
           <button class="notif-btn" id="notifBtn" aria-haspopup="true" aria-expanded="false" title="Notifications">
@@ -61,9 +69,20 @@ function fmt(date) {
             <div class="notif-list" id="notifList"><p class="muted">Loading...</p></div>
           </div>
         </div>
+        <div class="settings-wrap" id="settingsWrap">
+          <button class="notif-btn" id="settingsBtn" aria-haspopup="true" aria-expanded="false" title="Settings">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path>
+              <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+          </button>
+          <div class="settings-dropdown" id="settingsDropdown" role="menu" aria-label="Settings">
+            <a href="/profile.html">Edit profile</a>
+            <a href="/change-password.html">Change password</a>
+            <button type="button" id="logout">Log out</button>
+          </div>
+        </div>
         <span>${show(user.name)}</span>
-        <a class="ghost small" href="/change-password.html">Change Password</a>
-        <button class="ghost small" id="logout">Log out</button>
       </div>
     </div>`;
   $('logout').onclick = async () => { await api('/api/logout', 'POST'); location.href = '/'; };
@@ -187,6 +206,25 @@ function fmt(date) {
     }
   }
 
+  // Settings menu (next to the notification bell)
+  const settingsWrap = $('settingsWrap');
+  const settingsBtn = $('settingsBtn');
+  const settingsDropdown = $('settingsDropdown');
+  function closeSettings() {
+    settingsDropdown.classList.remove('open');
+    settingsBtn.setAttribute('aria-expanded', 'false');
+  }
+  settingsBtn.onclick = (e) => {
+    e.stopPropagation();
+    const open = settingsDropdown.classList.toggle('open');
+    settingsBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) closeNotif();
+  };
+  notifBtn.addEventListener('click', closeSettings);
+  document.addEventListener('click', (e) => {
+    if (!settingsWrap.contains(e.target)) closeSettings();
+  });
+
   loadNotifications();
   setInterval(loadNotifications, 60000);
 
@@ -196,11 +234,11 @@ function fmt(date) {
 document.querySelectorAll('.app-name').forEach((el) => (el.textContent = APP_NAME));
 
 // Send a form that can include files (use this instead of api() when there are file inputs)
-async function upload(url, fields, fileInput) {
+async function upload(url, fields, fileInput, method = 'POST') {
   const form = new FormData();
   for (const key in fields) form.append(key, fields[key]);
   for (const file of fileInput.files) form.append('files', file);
-  const res = await fetch(url, { method: 'POST', body: form });
+  const res = await fetch(url, { method, body: form });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Something went wrong.');
   return data;

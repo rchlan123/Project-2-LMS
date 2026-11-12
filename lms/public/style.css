@@ -201,3 +201,21 @@ button.file { background: var(--white); color: var(--blue); font-weight: 400; pa
 .success:empty {
   display: none;
 }
+
+/* Header: home button and settings menu */
+.brand-wrap { display: flex; align-items: center; gap: 10px; }
+.home-btn { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border-radius: 10px; border: 1px solid var(--line); background: var(--white); color: var(--muted); }
+.home-btn:hover { color: var(--blue); border-color: var(--blue); }
+.settings-wrap { position: relative; }
+.settings-dropdown { position: absolute; right: 0; top: calc(100% + 8px); min-width: 200px; background: var(--white); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08); display: none; z-index: 50; overflow: hidden; }
+.settings-dropdown.open { display: block; }
+.settings-dropdown a, .settings-dropdown button { display: block; width: 100%; padding: 10px 14px; text-align: left; border: 0; border-radius: 0; background: transparent; color: var(--blue); font: inherit; font-weight: 500; text-decoration: none; cursor: pointer; }
+.settings-dropdown a:hover, .settings-dropdown button:hover { background: var(--bg); }
+.settings-dropdown a + a, .settings-dropdown a + button { border-top: 1px solid var(--line); }
+
+/* Small shared pieces */
+.btn-row { display: flex; align-items: center; gap: 8px; }
+.copy-row { display: flex; align-items: center; gap: 8px; }
+button.danger { color: #b3261e; border-color: #f0c9c5; }
+input[type=checkbox] { width: auto; margin: 0 8px 0 0; }
+.check { display: flex; align-items: center; margin-bottom: 8px; font-size: 14px; }

@@ -56,7 +56,6 @@ const upload = multer({
 app.use(express.json());
 app.use(cookieParser());
 app.use(express.static('public'));
-app.get('/health', (req, res) => res.send('ok')); // for keep-alive pings
 
 // ---------- notifications helpers ----------
 async function createNotification({ userId, spaceId = null, type = 'info', title, message, link = '' }) {
@@ -110,12 +109,26 @@ const inSpace = wrap(async (req, res, next) => {
   next();
 });
 
+// An assignment is locked when the admin chose "lock after the deadline" and the deadline has passed
+function isLocked(a) {
+  return !!(a.lock_after_due && a.due_date && new Date() > new Date(a.due_date));
+}
+const wantsLock = (v) => (['1', 'true', 'on'].includes(String(v)) ? 1 : 0);
+
 function makeCode() {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   let code = '';
   for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
   return code;
 }
+
+// Keep-alive pings (UptimeRobot) hit this. It also queries the database so Aiven sees activity,
+// and it returns an error if the database is down so the monitor can alert you.
+app.get('/health', (req, res) => {
+  pool.query('SELECT 1')
+    .then(() => res.send('ok'))
+    .catch(() => res.status(500).send('database unavailable'));
+});
 
 async function saveFiles(files, spaceId, userId, type, parentId) {
   for (const f of files || []) {
@@ -361,6 +374,33 @@ app.post('/api/change-password', auth, wrap(async (req, res) => {
 
 app.get('/api/me', auth, (req, res) => res.json({ user: { id: req.user.id, name: req.user.name } }));
 
+// ---------- profile ----------
+app.get('/api/profile', auth, wrap(async (req, res) => {
+  const [[u]] = await pool.query('SELECT name, email FROM users WHERE id = ?', [req.user.id]);
+  if (!u) return res.status(404).json({ error: 'Account not found.' });
+  res.json(u);
+}));
+
+app.put('/api/profile', auth, wrap(async (req, res) => {
+  const name = (req.body.name || '').trim();
+  const email = (req.body.email || '').trim().toLowerCase();
+  if (!name || name.length > 100 || !email.includes('@')) {
+    return res.status(400).json({ error: 'Enter your name and a valid email.' });
+  }
+  const [[u]] = await pool.query('SELECT email, password_hash FROM users WHERE id = ?', [req.user.id]);
+  if (email !== u.email) {
+    // Changing the email needs the current password
+    if (!(await bcrypt.compare(req.body.currentPassword || '', u.password_hash))) {
+      return res.status(400).json({ error: 'Enter your current password to change your email.' });
+    }
+    const [taken] = await pool.query('SELECT id FROM users WHERE email = ? AND id <> ?', [email, req.user.id]);
+    if (taken.length) return res.status(400).json({ error: 'That email is already registered.' });
+  }
+  await pool.query('UPDATE users SET name = ?, email = ? WHERE id = ?', [name, email, req.user.id]);
+  setLogin(res, { id: req.user.id, name }); // the login cookie holds the name, so refresh it
+  res.json({ message: 'Profile updated.' });
+}));
+
 // ---------- notifications ----------
 app.get('/api/notifications', auth, wrap(async (req, res) => {
   const [rows] = await pool.query(
@@ -439,6 +479,24 @@ app.get('/api/spaces/:id', auth, inSpace, wrap(async (req, res) => {
   res.json({ space, members, role: req.role, userId: req.user.id });
 }));
 
+// Admin removes a member (they can still rejoin with the code)
+app.delete('/api/spaces/:id/members/:uid', auth, inSpace, wrap(async (req, res) => {
+  if (req.role !== 'admin') return res.status(403).json({ error: 'Only the space admin can remove members.' });
+  const uid = Number(req.params.uid);
+  if (uid === req.user.id) return res.status(400).json({ error: 'The admin cannot be removed.' });
+  const [r] = await pool.query('DELETE FROM members WHERE space_id = ? AND user_id = ?', [req.params.id, uid]);
+  if (!r.affectedRows) return res.status(404).json({ error: 'Member not found.' });
+  const [[space]] = await pool.query('SELECT name FROM spaces WHERE id = ?', [req.params.id]);
+  await createNotification({
+    userId: uid,
+    type: 'removed',
+    title: `Removed from ${space ? space.name : 'a space'}`,
+    message: 'The space admin removed you from this space.',
+    link: '/dashboard.html'
+  });
+  res.json({ ok: true });
+}));
+
 async function getAnnouncement(spaceId, announcementId) {
   const [[a]] = await pool.query('SELECT id, space_id, user_id FROM announcements WHERE id = ? AND space_id = ?',
     [announcementId, spaceId]);
@@ -457,7 +515,7 @@ app.get('/api/reactions/config', auth, (req, res) => res.json(REACTIONS));
 // ---------- announcements (any member can post) ----------
 app.get('/api/spaces/:id/announcements', auth, inSpace, wrap(async (req, res) => {
   const [rows] = await pool.query(
-    `SELECT a.id, a.content, a.created_at, a.user_id, u.name AS author
+    `SELECT a.id, a.content, a.created_at, a.edited_at, a.user_id, u.name AS author
      FROM announcements a JOIN users u ON u.id = a.user_id
      WHERE a.space_id = ? ORDER BY a.created_at DESC`, [req.params.id]);
   const ids = rows.map((r) => r.id);
@@ -508,6 +566,26 @@ app.post('/api/spaces/:id/announcements', auth, inSpace, upload.array('files', 5
       link: `/space.html?id=${req.params.id}`
     });
   }
+  res.json({ ok: true });
+}));
+
+app.put('/api/spaces/:id/announcements/:aid', auth, inSpace, upload.array('files', 5), wrap(async (req, res) => {
+  const a = await getAnnouncement(req.params.id, req.params.aid);
+  if (!a) return res.status(404).json({ error: 'Announcement not found.' });
+  if (a.user_id !== req.user.id) return res.status(403).json({ error: 'You can only edit your own announcements.' });
+  const content = (req.body.content || '').trim();
+  // removeFiles is a comma-separated list of attachment ids to delete
+  const remove = (req.body.removeFiles || '').split(',').map(Number).filter(Boolean);
+  const [existing] = await pool.query(
+    "SELECT id FROM attachments WHERE parent_type = 'announcement' AND parent_id = ?", [a.id]);
+  const keep = existing.filter((f) => !remove.includes(f.id)).length;
+  if (!content && !keep && !req.files.length) return res.status(400).json({ error: 'An announcement cannot be empty.' });
+  if (keep + req.files.length > 5) return res.status(400).json({ error: 'An announcement can have up to 5 files.' });
+  if (remove.length) {
+    await pool.query("DELETE FROM attachments WHERE parent_type = 'announcement' AND parent_id = ? AND id IN (?)", [a.id, remove]);
+  }
+  await saveFiles(req.files, req.params.id, req.user.id, 'announcement', a.id);
+  await pool.query('UPDATE announcements SET content = ?, edited_at = UTC_TIMESTAMP() WHERE id = ?', [content, a.id]);
   res.json({ ok: true });
 }));
 
@@ -590,19 +668,19 @@ app.get('/api/spaces/:id/announcements/:aid/comments/:cid/reactions', auth, inSp
 // ---------- assignments (admin posts, members submit) ----------
 app.get('/api/spaces/:id/assignments', auth, inSpace, wrap(async (req, res) => {
   const [rows] = await pool.query(
-    `SELECT a.id, a.title, a.due_date, a.created_at,
+    `SELECT a.id, a.title, a.due_date, a.lock_after_due, a.created_at,
        (SELECT COUNT(*) FROM submissions WHERE assignment_id = a.id) AS submission_count,
        (SELECT COUNT(*) FROM submissions WHERE assignment_id = a.id AND user_id = ?) AS submitted
      FROM assignments a WHERE a.space_id = ? ORDER BY a.created_at DESC`, [req.user.id, req.params.id]);
-  res.json(rows);
+  res.json(rows.map((r) => ({ ...r, locked: isLocked(r) })));
 }));
 
 app.post('/api/spaces/:id/assignments', auth, inSpace, upload.array('files', 5), wrap(async (req, res) => {
   if (req.role !== 'admin') return res.status(403).json({ error: 'Only the space admin can post assignments.' });
   const { title, instructions, due } = req.body;
   if (!title || !title.trim()) return res.status(400).json({ error: 'Enter an assignment title.' });
-  const [r] = await pool.query('INSERT INTO assignments (space_id, title, instructions, due_date) VALUES (?,?,?,?)',
-    [req.params.id, title.trim(), (instructions || '').trim(), due ? new Date(due) : null]);
+  const [r] = await pool.query('INSERT INTO assignments (space_id, title, instructions, due_date, lock_after_due) VALUES (?,?,?,?,?)',
+    [req.params.id, title.trim(), (instructions || '').trim(), due ? new Date(due) : null, wantsLock(req.body.lockAfterDue)]);
   await saveFiles(req.files, req.params.id, req.user.id, 'assignment', r.insertId);
   const [[space]] = await pool.query('SELECT name FROM spaces WHERE id = ?', [req.params.id]);
   const [members] = await pool.query('SELECT user_id FROM members WHERE space_id = ?', [req.params.id]);
@@ -626,7 +704,7 @@ app.get('/api/assignments/:aid', auth, wrap(async (req, res) => {
   if (!a) return res.status(404).json({ error: 'Assignment not found.' });
   const role = await getRole(a.space_id, req.user.id);
   if (!role) return res.status(403).json({ error: 'You are not in this space.' });
-  const out = { assignment: a, role, files: (await getFiles('assignment', [a.id]))[a.id] || [] };
+  const out = { assignment: a, role, locked: isLocked(a), files: (await getFiles('assignment', [a.id]))[a.id] || [] };
   if (role === 'admin') {
     const [subs] = await pool.query(
       `SELECT s.id, s.content, s.submitted_at, u.name FROM submissions s
@@ -648,11 +726,58 @@ app.get('/api/assignments/:aid', auth, wrap(async (req, res) => {
   res.json(out);
 }));
 
+// Loads an assignment and checks the user is the admin of its space. Returns null after sending an error.
+async function getAdminAssignment(req, res) {
+  const [[a]] = await pool.query('SELECT * FROM assignments WHERE id = ?', [req.params.aid]);
+  if (!a) { res.status(404).json({ error: 'Assignment not found.' }); return null; }
+  const role = await getRole(a.space_id, req.user.id);
+  if (role !== 'admin') { res.status(403).json({ error: 'Only the space admin can change assignments.' }); return null; }
+  return a;
+}
+
+app.put('/api/assignments/:aid', auth, upload.array('files', 5), wrap(async (req, res) => {
+  const a = await getAdminAssignment(req, res);
+  if (!a) return;
+  const { title, instructions, due } = req.body;
+  if (!title || !title.trim()) return res.status(400).json({ error: 'Enter an assignment title.' });
+  await pool.query('UPDATE assignments SET title = ?, instructions = ?, due_date = ?, lock_after_due = ? WHERE id = ?',
+    [title.trim(), (instructions || '').trim(), due ? new Date(due) : null, wantsLock(req.body.lockAfterDue), a.id]);
+  // removeFiles is a comma-separated list of attachment ids to delete
+  const remove = (req.body.removeFiles || '').split(',').map(Number).filter(Boolean);
+  if (remove.length) {
+    await pool.query("DELETE FROM attachments WHERE parent_type = 'assignment' AND parent_id = ? AND id IN (?)", [a.id, remove]);
+  }
+  await saveFiles(req.files, a.space_id, req.user.id, 'assignment', a.id);
+  res.json({ ok: true });
+}));
+
+// Admin switches between accepting late submissions and locking after the due date
+app.put('/api/assignments/:aid/late-policy', auth, wrap(async (req, res) => {
+  const a = await getAdminAssignment(req, res);
+  if (!a) return;
+  const lock = wantsLock(req.body.lockAfterDue);
+  await pool.query('UPDATE assignments SET lock_after_due = ? WHERE id = ?', [lock, a.id]);
+  res.json({ ok: true, lockAfterDue: lock });
+}));
+
+app.delete('/api/assignments/:aid', auth, wrap(async (req, res) => {
+  const a = await getAdminAssignment(req, res);
+  if (!a) return;
+  // Files are not linked by the database, so remove them here (submissions are removed with the assignment)
+  await pool.query(
+    "DELETE FROM attachments WHERE parent_type = 'submission' AND parent_id IN (SELECT id FROM submissions WHERE assignment_id = ?)", [a.id]);
+  await pool.query("DELETE FROM attachments WHERE parent_type = 'assignment' AND parent_id = ?", [a.id]);
+  await pool.query('DELETE FROM notifications WHERE link = ?', [`/assignment.html?id=${a.id}`]);
+  await pool.query('DELETE FROM assignments WHERE id = ?', [a.id]);
+  res.json({ ok: true });
+}));
+
 app.post('/api/assignments/:aid/submit', auth, upload.array('files', 5), wrap(async (req, res) => {
-  const [[a]] = await pool.query('SELECT space_id, title FROM assignments WHERE id = ?', [req.params.aid]);
+  const [[a]] = await pool.query('SELECT space_id, title, due_date, lock_after_due FROM assignments WHERE id = ?', [req.params.aid]);
   if (!a) return res.status(404).json({ error: 'Assignment not found.' });
   const role = await getRole(a.space_id, req.user.id);
   if (role !== 'member') return res.status(403).json({ error: 'Only members can submit work.' });
+  if (isLocked(a)) return res.status(403).json({ error: 'Submissions are closed. The deadline has passed.' });
   const content = (req.body.content || '').trim();
   if (!content && !req.files.length) return res.status(400).json({ error: 'Add your answer, a link, or a file before submitting.' });
   await pool.query(

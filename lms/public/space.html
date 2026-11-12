@@ -17,7 +17,7 @@
         <h1 id="title"></h1>
         <p class="muted" id="desc"></p>
       </div>
-      <div class="muted">Join code <span class="tag" id="code"></span></div>
+      <div class="muted copy-row">Join code <span class="tag" id="code"></span><button type="button" class="ghost small" id="copyCode">Copy</button></div>
     </div>
 
     <div class="tabs">
@@ -44,6 +44,8 @@
         <p class="muted">Attach files (optional, up to 5 files, 10 MB each)</p>
         <input type="file" id="asFiles" multiple>
         <input id="asDue" type="datetime-local">
+        <label class="check"><input type="checkbox" id="asLock">Lock submissions after the due date</label>
+        <p class="muted">Leave this unchecked to keep accepting late submissions (they are marked as late). It only applies when a due date is set, and you can change it later.</p>
         <p class="error" id="asError"></p>
         <button id="postAs">Post assignment</button>
       </div>
@@ -57,14 +59,17 @@
   <script src="/app.js"></script>
   <script>
     const id = new URLSearchParams(location.search).get('id');
-    let me, role;
+    let me, role, ownerId, annCache = [], memberCache = [];
 
-    document.querySelectorAll('.tabs button').forEach((b) => {
-      b.onclick = () => {
-        document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x === b));
-        ['announcements', 'assignments', 'members'].forEach((t) => $(t).classList.toggle('hidden', t !== b.dataset.tab));
-      };
-    });
+    // The open tab is kept in the address (#assignments), so coming back from an assignment lands on the right tab
+    const TABS = ['announcements', 'assignments', 'members'];
+    function showTab(name) {
+      document.querySelectorAll('.tabs button').forEach((x) => x.classList.toggle('active', x.dataset.tab === name));
+      TABS.forEach((t) => $(t).classList.toggle('hidden', t !== name));
+      history.replaceState(null, '', '#' + name);
+    }
+    document.querySelectorAll('.tabs button').forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
+    if (TABS.includes(location.hash.slice(1))) showTab(location.hash.slice(1));
 
     function commentHtml(aid, c) {
       const canDelete = role === 'admin' || c.user_id === me.id;
@@ -86,10 +91,13 @@
       return `
         <div class="card" data-announcement-id="${a.id}">
           <div class="row">
-            <span><strong>${show(a.author)}</strong> <span class="muted">${fmt(a.created_at)}</span></span>
-            ${role === 'admin' || a.user_id === me.id ? `<button class="ghost small" onclick="delAnn(${a.id})">Delete</button>` : ''}
+            <span><strong>${show(a.author)}</strong> <span class="muted">${fmt(a.created_at)}${a.edited_at ? ' (edited)' : ''}</span></span>
+            <span class="btn-row">
+              ${a.user_id === me.id ? `<button class="ghost small" onclick="editAnn(${a.id})">Edit</button>` : ''}
+              ${role === 'admin' || a.user_id === me.id ? `<button class="ghost small" onclick="delAnn(${a.id})">Delete</button>` : ''}
+            </span>
           </div>
-          <p class="text">${show(a.content)}</p>${fileLinks(a.files)}
+          <div id="ann-body-${a.id}"><p class="text">${show(a.content)}</p>${fileLinks(a.files)}</div>
           <div class="post-actions">
             ${reactionWrap(a, `/api/spaces/${id}/announcements/${a.id}/react`)}
           </div>
@@ -106,6 +114,7 @@
 
     async function loadAnnouncements() {
       const list = await api(`/api/spaces/${id}/announcements`);
+      annCache = list;
       $('annList').innerHTML = list.length ? list.map(announcementHtml).join('') : '<p class="muted">No announcements yet. Post the first one.</p>';
     }
 
@@ -116,8 +125,8 @@
           <div class="row">
             <strong>${show(a.title)}</strong>
             ${role === 'admin'
-              ? `<span class="tag plain">${a.submission_count} submitted</span>`
-              : `<span class="tag ${a.submitted ? 'plain' : ''}">${a.submitted ? 'Submitted' : 'To do'}</span>`}
+              ? `<span class="btn-row">${a.locked ? '<span class="tag plain">Closed</span>' : ''}<span class="tag plain">${a.submission_count} submitted</span></span>`
+              : `<span class="tag ${a.submitted || a.locked ? 'plain' : ''}">${a.submitted ? 'Submitted' : (a.locked ? 'Closed' : 'To do')}</span>`}
           </div>
           <span class="muted">${a.due_date ? 'Due ' + fmt(a.due_date) : 'No due date'}</span>
         </a>`).join('') : '<p class="muted">No assignments yet.</p>';
@@ -127,6 +136,68 @@
       await api(`/api/spaces/${id}/announcements/${aid}`, 'DELETE');
       loadAnnouncements();
     }
+
+    // Edit your own announcement: the text turns into a box with Save and Cancel
+    function editAnn(aid) {
+      const a = annCache.find((x) => x.id === aid);
+      if (!a) return;
+      $('ann-body-' + aid).innerHTML = `
+        <textarea id="ann-edit-${aid}">${esc(a.content)}</textarea>
+        ${(a.files || []).map((f) => `<label class="check"><input type="checkbox" class="ann-remove-${aid}" value="${f.id}">Remove ${esc(f.filename)}</label>`).join('')}
+        <p class="muted">Add files (optional, up to 5 files in total, 10 MB each)</p>
+        <input type="file" id="ann-edit-files-${aid}" multiple>
+        <p class="error" id="ann-edit-error-${aid}"></p>
+        <div class="btn-row">
+          <button class="small" onclick="saveAnn(${aid})">Save</button>
+          <button class="ghost small" onclick="loadAnnouncements()">Cancel</button>
+        </div>`;
+    }
+
+    async function saveAnn(aid) {
+      try {
+        const removeFiles = [...document.querySelectorAll(`.ann-remove-${aid}:checked`)].map((i) => i.value).join(',');
+        await upload(`/api/spaces/${id}/announcements/${aid}`, { content: $('ann-edit-' + aid).value, removeFiles }, $('ann-edit-files-' + aid), 'PUT');
+        loadAnnouncements();
+      } catch (err) { $('ann-edit-error-' + aid).textContent = err.message; }
+    }
+
+    // Members tab (the admin gets a Remove button on every member)
+    function renderMembers() {
+      $('memberList').innerHTML = memberCache.map((m) => `
+        <div class="row">
+          <span>${show(m.name)}</span>
+          ${m.id === ownerId
+            ? '<span class="tag">Admin</span>'
+            : (role === 'admin' ? `<button class="ghost small danger" onclick="removeMember(${m.id})">Remove</button>` : '')}
+        </div>`).join('<hr style="border:0;border-top:1px solid var(--line)">');
+    }
+
+    async function removeMember(uid) {
+      const m = memberCache.find((x) => x.id === uid);
+      if (!m || !confirm(`Remove ${m.name} from this space?`)) return;
+      try {
+        await api(`/api/spaces/${id}/members/${uid}`, 'DELETE');
+        const data = await api('/api/spaces/' + id);
+        memberCache = data.members;
+        renderMembers();
+      } catch (err) { alert(err.message); }
+    }
+
+    $('copyCode').onclick = async () => {
+      const code = $('code').textContent;
+      try {
+        await navigator.clipboard.writeText(code);
+      } catch (e) {
+        const box = document.createElement('textarea');
+        box.value = code;
+        document.body.appendChild(box);
+        box.select();
+        document.execCommand('copy');
+        box.remove();
+      }
+      $('copyCode').textContent = 'Copied';
+      setTimeout(() => { $('copyCode').textContent = 'Copy'; }, 1500);
+    };
 
 
 
@@ -168,8 +239,8 @@
     $('postAs').onclick = async () => {
       try {
         const due = $('asDue').value ? new Date($('asDue').value).toISOString() : null;
-        await upload(`/api/spaces/${id}/assignments`, { title: $('asTitle').value, instructions: $('asInstr').value, due: due || '' }, $('asFiles'));
-        $('asFiles').value = ''; $('asTitle').value = ''; $('asInstr').value = ''; $('asDue').value = ''; $('asError').textContent = '';
+        await upload(`/api/spaces/${id}/assignments`, { title: $('asTitle').value, instructions: $('asInstr').value, due: due || '', lockAfterDue: $('asLock').checked ? '1' : '0' }, $('asFiles'));
+        $('asFiles').value = ''; $('asTitle').value = ''; $('asInstr').value = ''; $('asDue').value = ''; $('asLock').checked = false; $('asError').textContent = '';
         loadAssignments();
       } catch (err) { $('asError').textContent = err.message; }
     };
@@ -183,9 +254,9 @@
         $('title').textContent = data.space.name;
         $('desc').textContent = data.space.description;
         $('code').textContent = data.space.code;
-        $('memberList').innerHTML = data.members.map((m) =>
-          `<div class="row"><span>${show(m.name)}</span>${m.id === data.space.owner_id ? '<span class="tag">Admin</span>' : ''}</div>`
-        ).join('<hr style="border:0;border-top:1px solid var(--line)">');
+        memberCache = data.members;
+        ownerId = data.space.owner_id;
+        renderMembers();
         if (role === 'admin') $('assignForm').classList.remove('hidden');
         loadAnnouncements();
         loadAssignments();

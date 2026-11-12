@@ -146,6 +146,8 @@ const tables = [
 async function initDb() {
   for (const sql of tables) await pool.query(sql);
   await ensureColumn('announcement_reactions', 'reaction_type', "`reaction_type` VARCHAR(20) NOT NULL DEFAULT 'like'");
+  await ensureColumn('announcements', 'edited_at', '`edited_at` DATETIME NULL');
+  await ensureColumn('assignments', 'lock_after_due', '`lock_after_due` TINYINT(1) NOT NULL DEFAULT 0');
   await pool.query("UPDATE announcement_reactions SET reaction_type = 'like' WHERE reaction_type IS NULL OR reaction_type = ''");
   console.log('Database ready.');
 }

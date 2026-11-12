@@ -12,17 +12,43 @@
 <body>
   <header id="header"></header>
   <main>
-    <p><a href="#" id="back">Back to space</a></p>
-    <h1 id="title"></h1>
+    <p><button type="button" class="ghost small" id="back">&larr; Back</button></p>
+    <div class="row">
+      <h1 id="title"></h1>
+      <span class="btn-row hidden" id="adminActions">
+        <button type="button" class="ghost small" id="lockBtn"></button>
+        <button type="button" class="ghost small" id="editBtn">Edit</button>
+        <button type="button" class="ghost small danger" id="deleteBtn">Delete</button>
+      </span>
+    </div>
     <p class="muted" id="due"></p>
+    <p class="muted" id="policy"></p>
     <div class="card"><p class="text" id="instr"></p><div id="asFiles"></div></div>
+
+    <div class="card hidden" id="editCard">
+      <h2>Edit assignment</h2>
+      <input id="editTitle" placeholder="Title">
+      <textarea id="editInstr" placeholder="Instructions"></textarea>
+      <input id="editDue" type="datetime-local">
+      <label class="check"><input type="checkbox" id="editLock">Lock submissions after the due date</label>
+      <p class="muted">Leave this unchecked to keep accepting late submissions (they are marked as late). It only applies when a due date is set.</p>
+      <div id="editFiles"></div>
+      <p class="muted">Add files (optional, up to 5 files, 10 MB each)</p>
+      <input type="file" id="editNewFiles" multiple>
+      <p class="error" id="editError"></p>
+      <div class="btn-row">
+        <button type="button" id="saveEdit">Save changes</button>
+        <button type="button" class="ghost" id="cancelEdit">Cancel</button>
+      </div>
+    </div>
 
     <div id="memberView" class="card hidden">
       <h2>Your submission</h2>
       <p class="muted" id="status"></p>
       <div id="myFiles"></div>
+      <p class="text hidden" id="mySubmission"></p>
       <textarea id="answer" placeholder="Type your answer or paste a link to your work"></textarea>
-      <p class="muted">Attach files (optional, up to 5 files, 10 MB each). New files replace the ones you submitted before.</p>
+      <p class="muted" id="fileHint">Attach files (optional, up to 5 files, 10 MB each). New files replace the ones you submitted before.</p>
       <input type="file" id="files" multiple>
       <p class="error" id="error"></p>
       <button id="submit">Submit</button>
@@ -37,7 +63,7 @@
   <script src="/app.js"></script>
   <script>
     const id = new URLSearchParams(location.search).get('id');
-    let dueDate = null;
+    let dueDate = null, backUrl = '/dashboard.html', current = null;
 
     async function load() {
       await loadHeader();
@@ -46,13 +72,24 @@
         const a = data.assignment;
         dueDate = a.due_date ? new Date(a.due_date) : null;
         document.title = a.title;
-        $('back').href = '/space.html?id=' + a.space_id;
+        backUrl = '/space.html?id=' + a.space_id + '#assignments';
+        current = data;
         $('title').textContent = a.title;
         $('due').textContent = dueDate ? 'Due ' + fmt(dueDate) : 'No due date';
+        const lockOn = !!a.lock_after_due;
+        if (!dueDate) $('policy').textContent = '';
+        else if (data.locked) $('policy').textContent = 'Submissions are closed because the deadline has passed.';
+        else if (lockOn) $('policy').textContent = 'Submissions will be locked after the deadline.';
+        else if (new Date() > dueDate) $('policy').textContent = 'The deadline has passed. Late submissions are still accepted and marked as late.';
+        else $('policy').textContent = 'Late submissions are accepted and marked as late.';
         $('instr').innerHTML = show(a.instructions || 'No instructions.');
         $('asFiles').innerHTML = fileLinks(data.files);
 
         if (data.role === 'admin') {
+          $('adminActions').classList.remove('hidden');
+          // Quick switch between accepting late submissions and locking (only useful with a due date)
+          $('lockBtn').classList.toggle('hidden', !dueDate);
+          $('lockBtn').textContent = lockOn ? 'Accept late submissions' : 'Lock after deadline';
           $('adminView').classList.remove('hidden');
           $('subs').innerHTML = data.submissions.length ? data.submissions.map((s) => `
             <div class="card">
@@ -64,11 +101,16 @@
         } else {
           $('memberView').classList.remove('hidden');
           $('myFiles').innerHTML = data.mine ? fileLinks(data.mine.files) : '';
+          const locked = !!data.locked;
+          // When submissions are locked the form is hidden and the member only sees what they handed in
+          ['answer', 'fileHint', 'files', 'submit'].forEach((x) => $(x).classList.toggle('hidden', locked));
+          $('mySubmission').classList.toggle('hidden', !(locked && data.mine));
+          if (locked && data.mine) $('mySubmission').innerHTML = show(data.mine.content);
           if (data.mine) {
             $('answer').value = data.mine.content;
-            $('status').textContent = 'Submitted ' + fmt(data.mine.submitted_at) + '. You can edit and resubmit.';
+            $('status').textContent = 'Submitted ' + fmt(data.mine.submitted_at) + (locked ? '. Submissions are closed.' : '. You can edit and resubmit.');
           } else {
-            $('status').textContent = 'Not submitted yet.';
+            $('status').textContent = locked ? 'You did not submit before the deadline.' : 'Not submitted yet.';
           }
         }
       } catch (err) { location.href = '/dashboard.html'; }
@@ -81,6 +123,59 @@
         $('error').textContent = '';
         load();
       } catch (err) { $('error').textContent = err.message; }
+    };
+
+    // Back goes to the space's Assignments tab
+    $('back').onclick = () => { location.href = backUrl; };
+
+    // datetime-local wants local time written as YYYY-MM-DDTHH:mm
+    function toLocalInput(date) {
+      const d = new Date(date);
+      d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+      return d.toISOString().slice(0, 16);
+    }
+
+    $('editBtn').onclick = () => {
+      const a = current.assignment;
+      $('editTitle').value = a.title;
+      $('editInstr').value = a.instructions || '';
+      $('editDue').value = a.due_date ? toLocalInput(a.due_date) : '';
+      $('editLock').checked = !!a.lock_after_due;
+      $('editFiles').innerHTML = (current.files || []).map((f) =>
+        `<label class="check"><input type="checkbox" value="${f.id}">Remove ${esc(f.filename)}</label>`).join('');
+      $('editNewFiles').value = '';
+      $('editError').textContent = '';
+      $('editCard').classList.remove('hidden');
+    };
+
+    $('cancelEdit').onclick = () => $('editCard').classList.add('hidden');
+
+    $('lockBtn').onclick = async () => {
+      try {
+        await api(`/api/assignments/${id}/late-policy`, 'PUT', { lockAfterDue: !current.assignment.lock_after_due });
+        load();
+      } catch (err) { alert(err.message); }
+    };
+
+    $('saveEdit').onclick = async () => {
+      try {
+        const removeFiles = [...$('editFiles').querySelectorAll('input:checked')].map((i) => i.value).join(',');
+        const due = $('editDue').value ? new Date($('editDue').value).toISOString() : '';
+        await upload(`/api/assignments/${id}`, {
+          title: $('editTitle').value, instructions: $('editInstr').value, due, removeFiles,
+          lockAfterDue: $('editLock').checked ? '1' : '0'
+        }, $('editNewFiles'), 'PUT');
+        $('editCard').classList.add('hidden');
+        load();
+      } catch (err) { $('editError').textContent = err.message; }
+    };
+
+    $('deleteBtn').onclick = async () => {
+      if (!confirm('Delete this assignment? Its files and all submissions will be removed too. This cannot be undone.')) return;
+      try {
+        await api('/api/assignments/' + id, 'DELETE');
+        location.href = backUrl;
+      } catch (err) { alert(err.message); }
     };
 
     load();
