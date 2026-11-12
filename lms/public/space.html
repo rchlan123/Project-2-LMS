@@ -12,7 +12,7 @@
 <body>
   <header id="header"></header>
   <main>
-    <div class="row">
+    <div class="row space-head">
       <div>
         <h1 id="title"></h1>
         <p class="muted" id="desc"></p>
@@ -60,6 +60,7 @@
   <script>
     const id = new URLSearchParams(location.search).get('id');
     let me, role, ownerId, annCache = [], memberCache = [];
+    const openComments = new Set(); // announcements whose comments are currently shown
 
     // The open tab is kept in the address (#assignments), so coming back from an assignment lands on the right tab
     const TABS = ['announcements', 'assignments', 'members'];
@@ -100,8 +101,12 @@
           <div id="ann-body-${a.id}"><p class="text">${show(a.content)}</p>${fileLinks(a.files)}</div>
           <div class="post-actions">
             ${reactionWrap(a, `/api/spaces/${id}/announcements/${a.id}/react`)}
+            <button type="button" class="ghost small comment-toggle" id="comment-toggle-${a.id}" onclick="toggleComments(${a.id})" aria-expanded="${openComments.has(a.id)}" title="Comments">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"></path></svg>
+              <span id="comment-count-${a.id}">${comments.length || ''}</span>
+            </button>
           </div>
-          <div class="comments">
+          <div class="comments${openComments.has(a.id) ? '' : ' hidden'}" id="comments-box-${a.id}">
             <div class="comment-list" id="comments-${a.id}">${comments.length ? comments.map((c) => commentHtml(a.id, c)).join('') : '<p class="muted comment-empty">No comments yet.</p>'}</div>
             <div class="comment-form">
               <input id="comment-input-${a.id}" placeholder="Write a comment">
@@ -201,6 +206,18 @@
 
 
 
+    // Comments stay hidden until the comment icon is clicked
+    function toggleComments(aid) {
+      const open = $('comments-box-' + aid).classList.toggle('hidden') === false;
+      if (open) openComments.add(aid); else openComments.delete(aid);
+      $('comment-toggle-' + aid).setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) $('comment-input-' + aid).focus();
+    }
+
+    function updateCommentCount(aid) {
+      $('comment-count-' + aid).textContent = $('comments-' + aid).querySelectorAll('.comment').length || '';
+    }
+
     async function postComment(aid) {
       const input = $('comment-input-' + aid);
       const errEl = $('comment-error-' + aid);
@@ -212,6 +229,7 @@
         const empty = list.querySelector('.comment-empty');
         if (empty) empty.remove();
         list.insertAdjacentHTML('beforeend', commentHtml(aid, comment));
+        updateCommentCount(aid);
         input.value = '';
         errEl.textContent = '';
       } catch (err) { errEl.textContent = err.message; }
@@ -224,6 +242,7 @@
         const item = list.querySelector(`[data-comment-id="${cid}"]`);
         if (item) item.remove();
         if (!list.querySelector('.comment')) list.innerHTML = '<p class="muted comment-empty">No comments yet.</p>';
+        updateCommentCount(aid);
         $('comment-error-' + aid).textContent = '';
       } catch (err) { $('comment-error-' + aid).textContent = err.message; }
     }

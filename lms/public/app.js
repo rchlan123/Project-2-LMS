@@ -77,12 +77,13 @@ function fmt(date) {
             </svg>
           </button>
           <div class="settings-dropdown" id="settingsDropdown" role="menu" aria-label="Settings">
+            <div class="settings-user">${show(user.name)}</div>
             <a href="/profile.html">Edit profile</a>
             <a href="/change-password.html">Change password</a>
             <button type="button" id="logout">Log out</button>
           </div>
         </div>
-        <span>${show(user.name)}</span>
+        <span class="user-name">${show(user.name)}</span>
       </div>
     </div>`;
   $('logout').onclick = async () => { await api('/api/logout', 'POST'); location.href = '/'; };
