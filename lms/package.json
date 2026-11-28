@@ -1,7 +1,7 @@
 {
-  "name": "lms",
+  "name": "orbit",
   "version": "1.0.0",
-  "description": "Simple LMS with spaces, announcements, and assignments",
+  "description": "Orbit: spaces, announcements, and assignments for classes",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"

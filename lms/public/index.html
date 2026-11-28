@@ -3,54 +3,107 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Log in</title>
+  <title>Log in · Orbit</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <div class="auth">
-    <span class="brand app-name"></span>
-    <div class="card">
-      <h2 id="heading">Log in</h2>
-      <input id="name" placeholder="Full name" class="hidden">
-      <input id="email" type="email" placeholder="Email">
-      <input id="password" type="password" placeholder="Password">
-      <p class="error" id="error"></p>
-      <button id="submit">Log in</button>
-      <p class="muted"><span id="switchText">No account yet?</span> <a href="#" id="switch">Sign up</a></p>
-      <p class="muted" id="forgotLink">
-        <a href="/forgot-password.html">Forgot password?</a>
-</p>
-    </div>
-  </div>
+  <main class="login-page">
+
+    <!-- Left side: brand and a short pitch (becomes a slim top bar on phones) -->
+    <section class="login-brand">
+      <div class="login-logo">
+        <span class="logo-mark" aria-hidden="true">O</span>
+        <span class="app-name">Orbit</span>
+      </div>
+
+      <div class="login-pitch">
+        <h2>Your classroom, all in one place.</h2>
+        <p>Share updates, hand out work, and keep everyone on track.</p>
+        <ul class="login-points">
+          <li><span class="dot"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg></span>Create a space and invite classmates with a code</li>
+          <li><span class="dot"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg></span>Post announcements and share files</li>
+          <li><span class="dot"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg></span>Submit assignments before the deadline</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Right side: the form -->
+    <section class="login-form-wrap">
+      <div class="login-box">
+        <h1 id="heading">Welcome back</h1>
+        <p class="login-sub" id="subheading">Log in to continue to Orbit.</p>
+
+        <form id="authForm" novalidate>
+          <div class="field hidden" id="nameField">
+            <label for="name">Full name</label>
+            <input id="name" autocomplete="name" placeholder="Your full name">
+          </div>
+
+          <div class="field">
+            <label for="email">Email</label>
+            <input id="email" type="email" autocomplete="email" placeholder="you@example.com">
+          </div>
+
+          <div class="field">
+            <div class="field-row">
+              <label for="password">Password</label>
+              <a href="/forgot-password.html" id="forgotLink">Forgot password?</a>
+            </div>
+            <input id="password" type="password" autocomplete="current-password" placeholder="Enter your password">
+          </div>
+
+          <p class="error" id="error" role="alert"></p>
+          <button type="submit" class="login-submit" id="submit">Log in</button>
+        </form>
+
+        <p class="login-switch"><span id="switchText">No account yet?</span> <a href="#" id="switch">Sign up</a></p>
+      </div>
+    </section>
+
+  </main>
+
   <script src="https://unpkg.com/lucide@latest"></script>
-<script src="/app.js"></script>
+  <script src="/app.js"></script>
   <script>
     let signup = false;
 
     // Already logged in? Go straight to the dashboard.
     api('/api/me').then(() => (location.href = '/dashboard.html')).catch(() => {});
 
+    // The logo square shows the first letter of the app name
+    document.querySelectorAll('.logo-mark').forEach((el) => (el.textContent = APP_NAME.charAt(0)));
+
     function render() {
-      $('heading').textContent = signup ? 'Create an account' : 'Log in';
+      $('heading').textContent = signup ? 'Create your account' : 'Welcome back';
+      $('subheading').textContent = signup ? 'Join your classmates on ' + APP_NAME + '.' : 'Log in to continue to ' + APP_NAME + '.';
       $('submit').textContent = signup ? 'Sign up' : 'Log in';
-      $('name').classList.toggle('hidden', !signup);
+      $('nameField').classList.toggle('hidden', !signup);
+      $('forgotLink').classList.toggle('hidden', signup);
+      $('password').autocomplete = signup ? 'new-password' : 'current-password';
       $('switchText').textContent = signup ? 'Already have an account?' : 'No account yet?';
       $('switch').textContent = signup ? 'Log in' : 'Sign up';
       $('error').textContent = '';
+      document.title = (signup ? 'Sign up' : 'Log in') + ' · ' + APP_NAME;
     }
 
     $('switch').onclick = (e) => { e.preventDefault(); signup = !signup; render(); };
 
-    $('submit').onclick = async () => {
+    // A real form, so pressing Enter works too
+    $('authForm').onsubmit = async (e) => {
+      e.preventDefault();
+      $('submit').disabled = true;
       try {
         await api(signup ? '/api/signup' : '/api/login', 'POST', {
           name: $('name').value, email: $('email').value, password: $('password').value
         });
         location.href = '/dashboard.html';
-      } catch (err) { $('error').textContent = err.message; }
+      } catch (err) {
+        $('error').textContent = err.message;
+        $('submit').disabled = false;
+      }
     };
   </script>
 </body>

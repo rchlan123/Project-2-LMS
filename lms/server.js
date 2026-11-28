@@ -269,9 +269,9 @@ app.post('/api/forgot-password', wrap(async (req, res) => {
     try {
       if (transporter) {
         await transporter.sendMail({
-          from: process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@lms.local',
+          from: process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@orbit.local',
           to: users[0].email,
-          subject: 'LMS Password Reset',
+          subject: 'Orbit Password Reset',
           text: `Reset your password using this link: ${resetLink}`
         });
       } else {

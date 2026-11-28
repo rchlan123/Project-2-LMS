@@ -1,5 +1,5 @@
 // Change the app name here (used in page titles and headers)
-const APP_NAME = 'LMS';
+const APP_NAME = 'Orbit';
 
 const $ = (id) => document.getElementById(id);
 const REACTIONS = {

@@ -269,3 +269,52 @@ button, a { touch-action: manipulation; }
   .auth { margin: 28px auto; padding: 0 16px; }
   .two { margin-bottom: 22px; }
 }
+
+/* ---------- Login / signup page ---------- */
+.login-page { min-height: 100vh; min-height: 100dvh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); background: var(--white); }
+
+/* Left: brand panel */
+.login-brand { position: relative; overflow: hidden; background: var(--blue); color: var(--white); padding: 48px; display: flex; flex-direction: column; }
+.login-brand::before, .login-brand::after { content: ""; position: absolute; border-radius: 50%; pointer-events: none; }
+.login-brand::before { width: 420px; height: 420px; right: -140px; top: -140px; background: rgba(250, 175, 64, 0.14); }
+.login-brand::after { width: 300px; height: 300px; left: -120px; bottom: -120px; border: 40px solid rgba(255, 255, 255, 0.06); }
+.login-logo { position: relative; z-index: 1; display: flex; align-items: center; gap: 12px; }
+.logo-mark { width: 40px; height: 40px; border-radius: 12px; background: var(--orange); color: var(--blue); font-size: 22px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+.login-logo .app-name { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+.login-pitch { position: relative; z-index: 1; max-width: 420px; margin: auto 0; }
+.login-pitch h2 { font-size: 38px; line-height: 1.15; letter-spacing: -0.02em; margin: 0 0 16px; }
+.login-pitch p { margin: 0 0 28px; font-size: 17px; color: rgba(255, 255, 255, 0.75); }
+.login-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.login-points li { display: flex; align-items: center; gap: 12px; color: rgba(255, 255, 255, 0.9); }
+.login-points .dot { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--orange); color: var(--blue); display: flex; align-items: center; justify-content: center; }
+
+/* Right: form */
+.login-form-wrap { display: flex; align-items: center; justify-content: center; padding: 32px 24px; }
+.login-box { width: 100%; max-width: 400px; }
+.login-box h1 { font-size: 28px; letter-spacing: -0.02em; margin: 0 0 6px; }
+.login-sub { margin: 0 0 28px; color: var(--muted); }
+.field { margin-bottom: 18px; }
+.field label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; }
+.field-row { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
+.field-row label { margin: 0; }
+.field-row a { font-size: 14px; font-weight: 500; }
+.field input { height: 48px; margin: 0; padding: 12px 14px; border-radius: 10px; font-size: 16px; }
+.field .password-field input { padding-right: 46px; }
+.field input:focus { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(250, 175, 64, 0.35); }
+.login-box .error { margin: 0 0 16px; padding: 10px 12px; border: 1px solid #f5c2be; border-radius: 10px; background: #fdecea; }
+.login-submit { width: 100%; height: 48px; margin-top: 4px; border-radius: 10px; font-size: 16px; transition: background 0.15s ease; }
+.login-submit:hover { background: #1c1950; }
+.login-submit:disabled { opacity: 0.7; cursor: default; }
+.login-switch { margin: 22px 0 0; text-align: center; font-size: 14px; color: var(--muted); }
+.login-switch a { font-weight: 600; }
+
+/* Phones and tablets: the brand panel becomes a slim bar on top */
+@media (max-width: 900px) {
+  .login-page { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .login-brand { padding: 18px 20px; }
+  .login-brand::before { width: 220px; height: 220px; right: -80px; top: -110px; }
+  .login-brand::after { display: none; }
+  .login-pitch { display: none; }
+  .login-form-wrap { align-items: flex-start; padding: 32px 20px 40px; }
+  .login-box h1 { font-size: 24px; }
+}

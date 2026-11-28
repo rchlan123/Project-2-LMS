@@ -1,6 +1,6 @@
-# LMS (placeholder name)
+# Orbit
 
-Simple LMS: create a space, share its join code, post announcements, and hand out assignments with submissions.
+Orbit is a simple class app: create a space, share its join code, post announcements, and hand out assignments with submissions.
 Stack: Node.js + Express, MySQL (Aiven), plain HTML/CSS/JS (Inter font). Tables are created automatically on start.
 
 ## Files
