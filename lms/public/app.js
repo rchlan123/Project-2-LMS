@@ -242,8 +242,46 @@ async function upload(url, fields, fileInput, method = 'POST') {
   const res = await fetch(url, { method, body: form });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'Something went wrong.');
+  // Sent successfully: clear the chosen files
+  fileInput.value = '';
+  renderFilePicks(fileInput);
   return data;
 }
+
+// ---- Chosen files: shown under every file picker, each with a Remove button ----
+const MAX_FILE_MB = 10; // keep in sync with MAX_MB in server.js
+
+function renderFilePicks(input) {
+  let box = input.nextElementSibling;
+  if (!box || !box.classList.contains('file-picks')) {
+    box = document.createElement('div');
+    box.className = 'file-picks';
+    input.insertAdjacentElement('afterend', box);
+  }
+  box.innerHTML = [...input.files].map((f, i) => {
+    const tooBig = f.size > MAX_FILE_MB * 1024 * 1024;
+    return `<div class="file-pick">
+      <span class="file-pick-name">${esc(f.name)}</span>
+      <span class="${tooBig ? 'file-pick-error' : 'muted'}">${fileSize(f.size)}${tooBig ? ' - too big (max ' + MAX_FILE_MB + ' MB)' : ''}</span>
+      <button type="button" class="ghost small" data-remove-file="${i}">Remove</button>
+    </div>`;
+  }).join('');
+}
+
+document.addEventListener('change', (e) => {
+  if (e.target.matches('input[type=file]')) renderFilePicks(e.target);
+});
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-remove-file]');
+  if (!btn) return;
+  const input = btn.closest('.file-picks').previousElementSibling;
+  const remove = Number(btn.dataset.removeFile);
+  const kept = new DataTransfer();
+  [...input.files].forEach((f, i) => { if (i !== remove) kept.items.add(f); });
+  input.files = kept.files;
+  renderFilePicks(input);
+});
 
 function fileSize(bytes) {
   return bytes > 1048576 ? (bytes / 1048576).toFixed(1) + ' MB' : Math.ceil(bytes / 1024) + ' KB';

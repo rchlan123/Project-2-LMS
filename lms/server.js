@@ -24,12 +24,46 @@ if (nodemailer && process.env.SMTP_HOST) {
       host: process.env.SMTP_HOST,
       port: Number(process.env.SMTP_PORT || 587),
       secure: process.env.SMTP_SECURE === 'true',
+      connectionTimeout: 10000, // give up quickly if the mail server cannot be reached
+      greetingTimeout: 10000,
+      socketTimeout: 20000,
       auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASSWORD } : undefined
     });
   } catch (e) {
     transporter = null;
   }
 }
+
+// Sends an email. When BREVO_API_KEY is set it uses Brevo's web API (normal web port 443),
+// which works on Render's free tier because that tier blocks the usual SMTP ports.
+// Otherwise it falls back to the SMTP settings.
+async function sendMail({ to, subject, text }) {
+  const from = process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@orbit.local';
+
+  if (process.env.BREVO_API_KEY) {
+    // SMTP_FROM can be "Orbit <me@example.com>" or just an address (it must be a sender verified in Brevo)
+    const match = from.match(/^(.*)<(.+)>$/);
+    const sender = match
+      ? { name: match[1].trim() || 'Orbit', email: match[2].trim() }
+      : { name: 'Orbit', email: from.trim() };
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'api-key': process.env.BREVO_API_KEY,
+        'content-type': 'application/json',
+        accept: 'application/json'
+      },
+      body: JSON.stringify({ sender, to: [{ email: to }], subject, textContent: text }),
+      signal: AbortSignal.timeout(15000)
+    });
+    if (!res.ok) throw new Error('Brevo error ' + res.status + ': ' + (await res.text()));
+    return;
+  }
+
+  if (!transporter) throw new Error('No email service configured');
+  await transporter.sendMail({ from, to, subject, text });
+}
+const emailEnabled = () => !!(process.env.BREVO_API_KEY || transporter);
 
 const REACTIONS = {
   like: { label: 'Like', emoji: '👍' },
@@ -266,20 +300,18 @@ app.post('/api/forgot-password', wrap(async (req, res) => {
     const resetLink =
       `${process.env.APP_URL || 'http://localhost:3000'}/reset-password.html?token=${token}`;
 
-    try {
-      if (transporter) {
-        await transporter.sendMail({
-          from: process.env.SMTP_FROM || process.env.SMTP_USER || 'no-reply@orbit.local',
-          to: users[0].email,
-          subject: 'Orbit Password Reset',
-          text: `Reset your password using this link: ${resetLink}`
-        });
-      } else {
-        console.log('Password reset link (no SMTP configured):', resetLink);
-      }
-    } catch (err) {
-      console.error('Failed to send reset email:', err.message);
-      console.log('Password reset link:', resetLink);
+    // Send in the background so the page answers right away, even if the mail server is slow
+    if (emailEnabled()) {
+      sendMail({
+        to: users[0].email,
+        subject: 'Orbit Password Reset',
+        text: `Reset your password using this link: ${resetLink}`
+      }).catch((err) => {
+        console.error('Failed to send reset email:', err.message);
+        console.log('Password reset link:', resetLink);
+      });
+    } else {
+      console.log('Password reset link (no SMTP configured):', resetLink);
     }
   }
 

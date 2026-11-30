@@ -144,6 +144,7 @@
       $('editFiles').innerHTML = (current.files || []).map((f) =>
         `<label class="check"><input type="checkbox" value="${f.id}">Remove ${esc(f.filename)}</label>`).join('');
       $('editNewFiles').value = '';
+      renderFilePicks($('editNewFiles'));
       $('editError').textContent = '';
       $('editCard').classList.remove('hidden');
     };
